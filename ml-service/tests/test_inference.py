@@ -95,6 +95,15 @@ def test_approved_bundle_and_units(approved):
     assert client.post('/predict', json={'cycleTable': [None] * 7}).status_code == 422
 
 
+@pytest.mark.parametrize('evaluation', [None, {'partition': 'final_test', 'battery_disjoint': True, 'soh': []}])
+def test_optional_malformed_metrics_do_not_break_prediction(approved, evaluation):
+    path, manifest = approved
+    path.write_text(json.dumps({**manifest, 'evaluation': evaluation}))
+    response = TestClient(app.app).post('/predict', json={'cycleTable': table()})
+    assert response.status_code == 200
+    assert response.json()['metrics'] == {'mae': None, 'rmse': None, 'r2': None}
+
+
 @pytest.mark.parametrize('change', ['unapproved', 'hash', 'features', 'target', 'version', 'policy', 'missing_policy'])
 def test_incompatible_bundle_is_rejected(approved, change):
     path, manifest = approved

@@ -1,3 +1,4 @@
+const { isDeepStrictEqual } = require('node:util');
 const Dataset = require('../models/Dataset');
 const Vehicle = require('../models/Vehicle');
 const PipelineRun = require('../models/PipelineRun');
@@ -8,13 +9,55 @@ const storage = require('./storageService');
 const { repairVehicle } = require('./analysisPersistenceService');
 const { withVehicleLock } = require('./resourceLock');
 const ApiError = require('../utils/apiError');
+const INVALIDATED = 'A source upload was deleted. Reprocess this dataset to regenerate battery health and remaining life.';
 
-async function deleteOwnedDataset(dataset) {
+async function invalidateDerivedHistory(dataset) {
+  const scope = { vehicleId: dataset.vehicleId, userId: dataset.userId };
+  const firstSource = await Prediction.findOne({ ...scope, datasetId: dataset._id, cycleTable: { $elemMatch: { capacity: { $gt: 0 } } } })
+    .sort({ createdAt: 1 }).select('createdAt').lean();
+  if (!firstSource) return;
+
+  // Existing reports do not record every contributing upload. Keep later reports only
+  // when their history can be verified against their own saved telemetry.
+  const candidates = await Prediction.find({ ...scope, datasetId: { $ne: dataset._id },
+    createdAt: { $gte: firstSource.createdAt }, 'cycleTable.0': { $exists: true } })
+    .select('pipelineRunId datasetId cycleTable prediction.selectedBatteryId').lean();
+  const originals = await Dataset.find({ ...scope, _id: { $in: candidates.map((p) => p.datasetId) } })
+    .select('cycleTable selectedBatteryId analysisReport').lean();
+  const byId = new Map(originals.map((source) => [String(source._id), source]));
+  const affected = candidates.filter((p) => {
+    const source = byId.get(String(p.datasetId));
+    if (!source || (source.selectedBatteryId ?? null) !== (p.prediction?.selectedBatteryId ?? null)) return true;
+    const local = Array.isArray(source.cycleTable) ? source.cycleTable : [];
+    return !isDeepStrictEqual(p.cycleTable, local) && !isDeepStrictEqual(p.cycleTable, local.filter((c) => c?.capacity > 0));
+  });
+  if (!affected.length) return;
+
+  const runIds = affected.map((p) => p.pipelineRunId);
+  await PipelineRun.updateMany({ ...scope, _id: { $in: runIds } }, { $set: { status: 'failed' }, $addToSet: { errors: INVALIDATED } });
+  for (const datasetId of new Set(affected.map((p) => String(p.datasetId)))) {
+    const latest = await PipelineRun.findOne({ ...scope, datasetId }).sort({ startedAt: -1, _id: -1 }).select('_id').lean();
+    if (!runIds.some((id) => String(id) === String(latest?._id))) continue;
+    const report = byId.get(datasetId)?.analysisReport || [];
+    await Dataset.updateOne({ ...scope, _id: datasetId }, { $set: {
+      status: 'failed', processedAt: null, rul: null,
+      analysisReport: report.map((item) => ['soh', 'rul'].includes(item.id)
+        ? { ...item, status: 'failed', reason: INVALIDATED, result: null } : item),
+    } });
+  }
+  const ids = affected.map((p) => p._id);
+  await AIInsight.deleteMany({ ...scope, predictionId: { $in: ids } });
+  await Notification.deleteMany({ ...scope, predictionId: { $in: ids } });
+  await Prediction.deleteMany({ ...scope, _id: { $in: ids } });
+}
+
+async function deleteOwnedDataset(dataset, invalidateHistory = false) {
   const userId = dataset.userId;
   const predictionIds = await Prediction.find({ datasetId: dataset._id, userId }).distinct('_id');
   // Unlink only this verified reference first; a filesystem error preserves the DB
   // record for an explicit retry. A crash between these operations is retryable.
   if (dataset.storage?.rawUrl) await storage.deleteRaw(dataset.storage, dataset.vehicleId);
+  if (invalidateHistory) await invalidateDerivedHistory(dataset);
   await AIInsight.deleteMany({ userId, predictionId: { $in: predictionIds } });
   await Notification.deleteMany({ userId, predictionId: { $in: predictionIds } });
   await Prediction.deleteMany({ userId, datasetId: dataset._id });
@@ -40,7 +83,7 @@ async function deleteDataset(userId, datasetId) {
     const fresh = await Dataset.findOne({ _id: datasetId, userId });
     if (!fresh) throw ApiError.notFound('Dataset not found', 'RESOURCE_NOT_FOUND');
     await assertIdle(dataset.vehicleId, userId);
-    await deleteOwnedDataset(fresh);
+    await deleteOwnedDataset(fresh, true);
     await repairVehicle(dataset.vehicleId, userId);
     const remaining = await Dataset.find({ vehicleId: dataset.vehicleId, userId }).sort({ uploadedAt: -1 });
     const latest = remaining.find((d) => d.anomalies?.totalRecordsAnalyzed > 0);

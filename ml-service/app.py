@@ -60,9 +60,11 @@ def health():
 
 
 def test_metrics(manifest):
-    evaluation = manifest.get('evaluation', {})
-    metrics = evaluation.get('soh', {})
-    if evaluation.get('partition') != 'final_test' or evaluation.get('battery_disjoint') is not True:
+    evaluation = manifest.get('evaluation')
+    if not isinstance(evaluation, dict) or evaluation.get('partition') != 'final_test' or evaluation.get('battery_disjoint') is not True:
+        return {'mae': None, 'rmse': None, 'r2': None}
+    metrics = evaluation.get('soh')
+    if not isinstance(metrics, dict):
         return {'mae': None, 'rmse': None, 'r2': None}
     values = {k: metrics.get(k) for k in ['mae', 'rmse', 'r2']}
     if not all(finite_number(v) for v in values.values()) or values['mae'] < 0 or values['rmse'] < 0:

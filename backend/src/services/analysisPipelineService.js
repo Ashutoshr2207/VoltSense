@@ -31,6 +31,34 @@ function applyParsed(dataset, parsed) {
   dataset.dataQuality = quality(parsed);
 }
 
+function combineCycles(currentCycles, priorPredictions) {
+  const current = currentCycles.filter((c) => Number.isFinite(c.capacity) && c.capacity > 0);
+  if (!current.length) return currentCycles;
+
+  const [first] = currentCycles;
+  const dates = current.map((c) => Date.parse(c.date));
+  const firstDate = dates.every(Number.isFinite) ? dates.reduce((min, date) => Math.min(min, date), Infinity) : null;
+  const prior = new Map();
+  for (const { cycleTable } of priorPredictions) {
+    for (const cycle of Array.isArray(cycleTable) ? cycleTable : []) {
+      if (cycle?.cycle > 0 && Number.isFinite(cycle.capacity) && cycle.capacity > 0) prior.set(cycle.cycle, cycle);
+    }
+  }
+
+  if (first.cycle === 1) {
+    // A reset in numbering is a continuation only when the windows are known and disjoint.
+    if (!prior.size || firstDate === null || [...prior.values()].some((c) => !(Date.parse(c.date) < firstDate))) return current;
+    const offset = [...prior.keys()].reduce((max, cycle) => Math.max(max, cycle), 0);
+    for (const c of current) prior.set(c.cycle + offset, { ...c, cycle: c.cycle + offset });
+  } else {
+    for (const [number, cycle] of prior) {
+      if (number >= first.cycle || (firstDate !== null && Date.parse(cycle.date) > firstDate)) prior.delete(number);
+    }
+    for (const cycle of current) prior.set(cycle.cycle, cycle);
+  }
+  return [...prior.values()].sort((a, b) => a.cycle - b.cycle);
+}
+
 async function execute(pipelineRunId, options) {
   const run = await PipelineRun.findById(pipelineRunId);
   if (!run || !['queued', 'processing'].includes(run.status)) return;
@@ -58,38 +86,11 @@ async function execute(pipelineRunId, options) {
       datasetId: { $ne: run.datasetId },
     }).distinct('_id');
 
-    const predQuery = { pipelineRunId: { $in: priorCompletedRuns } };
-    if (parsed.selectedBatteryId) {
-      predQuery['prediction.selectedBatteryId'] = parsed.selectedBatteryId;
-    }
+    const predQuery = { pipelineRunId: { $in: priorCompletedRuns }, 'prediction.selectedBatteryId': parsed.selectedBatteryId ?? null };
     const priorPredictions = await Prediction.find(predQuery)
       .sort({ measurementDate: 1, createdAt: 1 }).select('cycleTable').lean();
 
-    // Combine historical cycles across successive uploads for this vehicle
-    const cycleMap = new Map();
-    for (const pp of priorPredictions) {
-      if (Array.isArray(pp.cycleTable)) {
-        for (const c of pp.cycleTable) {
-          if (c && c.cycle && c.capacity > 0) cycleMap.set(c.cycle, c);
-        }
-      }
-    }
-
-    const currentCycles = parsed.cycleTable;
-    // If current upload cycles start at 1 but there are prior cycles with earlier dates, offset to preserve continuity
-    const maxPriorCycle = cycleMap.size > 0 ? Math.max(...Array.from(cycleMap.keys())) : 0;
-    const shouldOffset = maxPriorCycle > 0 && currentCycles.length > 0 && currentCycles[0].cycle === 1;
-    const cycleOffset = shouldOffset ? maxPriorCycle : 0;
-
-    for (const c of currentCycles) {
-      if (c && c.cycle && c.capacity > 0) {
-        const adjustedCycle = c.cycle + cycleOffset;
-        cycleMap.set(adjustedCycle, { ...c, cycle: adjustedCycle });
-      }
-    }
-
-    const combinedCycles = Array.from(cycleMap.values()).sort((a, b) => a.cycle - b.cycle);
-    const cycles = combinedCycles.length > 0 ? combinedCycles : currentCycles;
+    const cycles = parsed.schemaInfo.hasExplicitCycles ? combineCycles(parsed.cycleTable, priorPredictions) : parsed.cycleTable;
     const valid = cycles.filter((c) => Number.isFinite(c.capacity) && c.capacity > 0);
     const eligible = parsed.schemaInfo.hasExplicitCycles && cycles.length >= 7 && valid.length === cycles.length;
 

@@ -83,10 +83,14 @@ export default function Dashboard() {
         <PageHeader
           title={`${greeting()}${currentUser?.name ? `, ${currentUser.name.split(' ')[0]}` : ''}`}
           subtitle={
-            loading
+            loading || dsState === 'loading'
               ? 'Loading vehicle status…'
+              : dsState === 'error'
+              ? 'Could not load telemetry uploads.'
               : hasAnalysis
               ? `${v?.name || 'Vehicle profile'}: System operational — ${h.text}`
+              : latestDs
+              ? `${v?.name || 'Vehicle profile'}: ${analysisStatus.label}`
               : `${v?.name || 'Vehicle profile'}: Ready for first battery data upload.`
           }
           action={
@@ -182,8 +186,13 @@ export default function Dashboard() {
               )
             }
           >
-            {loading ? (
-              <Skeleton className="h-32" />
+            {loading || dsState === 'loading' ? (
+              <div role="status">
+                <p className="sr-only">Loading telemetry uploads…</p>
+                <Skeleton className="h-32" />
+              </div>
+            ) : dsState === 'error' ? (
+              <ErrorState text="Could not load telemetry uploads." />
             ) : hasAnalysis ? (
               <div className="space-y-4">
                 <div className="p-3.5 rounded-xl bg-surface-container-low border border-surface-container-highest/80 flex items-start gap-3">
@@ -222,6 +231,12 @@ export default function Dashboard() {
                     </div>
                   </div>
                 </div>
+              </div>
+            ) : latestDs ? (
+              <div className="space-y-3">
+                <Badge tone={analysisStatus.tone}>{analysisStatus.label}</Badge>
+                <p className="text-body-sm text-on-surface-variant">{latestDs.originalFileName}</p>
+                <Btn variant="secondary" size="sm" onClick={() => setCurrentTab('ingestion')}>View uploads</Btn>
               </div>
             ) : (
               <EmptyState

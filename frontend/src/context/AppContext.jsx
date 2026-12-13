@@ -50,33 +50,39 @@ export function AppProvider({ children }) {
   const [searchQuery, setSearchQuery] = useState('');
 
   const vehiclesRef = useRef(vehicles);
+  const vehicleSummariesRef = useRef([]);
   useEffect(() => {
     vehiclesRef.current = vehicles;
   }, [vehicles]);
 
   const refreshVehicles = useCallback(async () => {
+    const token = localStorage.getItem('voltsense_token');
     setVehiclesLoading(true);
     setVehiclesError('');
     try {
       const result = await fetchVehicles();
+      if (token !== localStorage.getItem('voltsense_token')) return [];
       const mapped = (result.vehicles || []).map(mapVehicle);
+      vehicleSummariesRef.current = mapped;
       setVehicles(mapped);
       setSelectedVehicleId((prev) => prev && mapped.some((v) => v.id === prev) ? prev : (mapped[0]?.id || null));
       return mapped;
     } catch (error) {
       console.error('Failed to load vehicles:', error);
-      setVehiclesError(error.message || 'Could not load vehicles. Please retry.');
+      if (token === localStorage.getItem('voltsense_token')) setVehiclesError(error.message || 'Could not load vehicles. Please retry.');
       return [];
     } finally {
-      setVehiclesLoading(false);
+      if (token === localStorage.getItem('voltsense_token')) setVehiclesLoading(false);
     }
   }, []);
 
   const refreshPredictions = useCallback(async (vehicleList) => {
+    const token = localStorage.getItem('voltsense_token');
     const list = vehicleList || vehiclesRef.current;
     setPredictionsError('');
     if (!list.length) {
       setPredictions([]);
+      setPredictionsLoading(false);
       return;
     }
     setPredictionsLoading(true);
@@ -88,11 +94,12 @@ export function AppProvider({ children }) {
             return (result.predictions || []).map((p) => mapPredictionRow(p, vehicle));
           } catch (error) {
             console.error(`Failed to load predictions for vehicle ${vehicle.id}:`, error);
-            setPredictionsError('Could not load prediction history. The displayed records may be incomplete.');
+            if (token === localStorage.getItem('voltsense_token')) setPredictionsError('Could not load prediction history. The displayed records may be incomplete.');
             return [];
           }
         })
       );
+      if (token !== localStorage.getItem('voltsense_token')) return;
       const merged = perVehicle.flat().sort((a, b) => new Date(b.timestampRaw) - new Date(a.timestampRaw));
       const seenIds = new Set();
       const deduplicated = [];
@@ -105,15 +112,17 @@ export function AppProvider({ children }) {
       setPredictions(deduplicated);
     } catch (error) {
       console.error('Failed to load predictions:', error);
-      setPredictionsError('Could not load prediction history. Please retry.');
+      if (token === localStorage.getItem('voltsense_token')) setPredictionsError('Could not load prediction history. Please retry.');
     } finally {
-      setPredictionsLoading(false);
+      if (token === localStorage.getItem('voltsense_token')) setPredictionsLoading(false);
     }
   }, []);
 
   const refreshNotifications = useCallback(async () => {
+    const token = localStorage.getItem('voltsense_token');
     try {
       const result = await fetchNotifications();
+      if (token !== localStorage.getItem('voltsense_token')) return;
       setNotifications((result.notifications || []).map(mapNotification));
       setUnreadCount(result.unreadCount || 0);
     } catch (error) {
@@ -133,7 +142,7 @@ export function AppProvider({ children }) {
     }
   }, []);
 
-  // Fetches the latest prediction, its insight, and the most recent dataset
+  // Fetches the latest prediction, its insight, and the matching dataset
   // for a vehicle, then merges that detail onto the vehicle's list entry so
   // BatteryAnalysis can render real loss-breakdown/recommendations/metrics.
   const loadVehicleDetail = useCallback(async (vehicleId) => {
@@ -146,11 +155,14 @@ export function AppProvider({ children }) {
         latestPrediction ? fetchInsightsForPrediction(latestPrediction.id).catch(() => null) : null,
         datasets,
       ]);
-      const dataset = dsResult?.datasets?.find((d) => d.id === latestPrediction?.datasetId) || dsResult?.datasets?.[0] || null;
+      const dataset = latestPrediction
+        ? dsResult?.datasets?.find((d) => latestPrediction.datasetId && d.id === latestPrediction.datasetId)
+        : dsResult?.datasets?.[0];
+      const summary = vehicleSummariesRef.current.find((v) => v.id === vehicleId);
 
       setVehicles((prev) =>
         token !== localStorage.getItem('voltsense_token') ? prev : prev.map((v) =>
-          v.id === vehicleId ? mergeVehicleDetail(v, { prediction: latestPrediction, insight, dataset }) : v
+          v.id === vehicleId ? mergeVehicleDetail(summary || v, { prediction: latestPrediction, insight, dataset }) : v
         )
       );
     } catch (error) {
@@ -181,8 +193,10 @@ export function AppProvider({ children }) {
   }, [refreshVehicles, loadVehicleDetail]);
 
   const loadUserData = useCallback(async () => {
+    const token = localStorage.getItem('voltsense_token');
     const notificationsRequest = refreshNotifications();
     const mapped = await refreshVehicles();
+    if (token !== localStorage.getItem('voltsense_token')) return [];
     await Promise.all([refreshPredictions(mapped), notificationsRequest]);
     return mapped;
   }, [refreshVehicles, refreshPredictions, refreshNotifications]);
@@ -227,7 +241,9 @@ export function AppProvider({ children }) {
       setIsAuthenticated(false);
       setCurrentUser(null);
       setVehicles([]);
+      setVehiclesLoading(false);
       setPredictions([]);
+      setPredictionsLoading(false);
       setNotifications([]);
       setUnreadCount(0);
       setSelectedVehicleId(null);

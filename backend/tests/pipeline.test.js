@@ -26,6 +26,46 @@ function validML() {
     model: { name: 'Approved fixture', version: 'test', algorithm: 'Test double' }, factors: [], recommendations: [],
     confidence: { calibrated: false, value: null }, metrics: { mae: null, rmse: null, r2: null } };
 }
+
+function datedCycles(month, start = 1, capacity = 2) {
+  return 'cycle,capacity,date\n' + Array.from({ length: 8 }, (_, i) =>
+    `${start + i},${(capacity - i * 0.02).toFixed(2)},2026-${month}-${String(i + 1).padStart(2, '0')}`
+  ).join('\n');
+}
+
+test.each([['01', 1, 8], ['02', 1, 16], ['02', 9, 16]])('only compatible histories are joined (%s, starting cycle %s)', async (month, start, count) => {
+  const predict = jest.spyOn(ml, 'predict').mockResolvedValue({ available: true, result: validML() });
+  const first = await upload(datedCycles('01'));
+  await service.triggerProcessing(user.id, first.id); await pipeline.drain();
+  const next = await upload(datedCycles(month, start, 1.95));
+  await service.triggerProcessing(user.id, next.id); await pipeline.drain();
+  expect(predict.mock.calls[1][0].cycleTable.map((c) => c.cycle)).toEqual(Array.from({ length: count }, (_, i) => i + 1));
+  expect((await Prediction.findOne({ datasetId: next.id })).prediction.cyclesUsed).toBe(count);
+});
+
+test('deleting a source invalidates later combined reports and preserves independent reports', async () => {
+  jest.spyOn(ml, 'predict').mockResolvedValue({ available: true, result: validML() });
+  const source = await upload(datedCycles('01'));
+  await service.triggerProcessing(user.id, source.id); await pipeline.drain();
+  const dependent = await upload(datedCycles('02', 1, 1.93));
+  const { pipelineRunId } = await service.triggerProcessing(user.id, dependent.id); await pipeline.drain();
+  const independent = await upload(datedCycles('01', 1, 2.1));
+  await service.triggerProcessing(user.id, independent.id); await pipeline.drain();
+  const combined = await Prediction.findOne({ datasetId: dependent.id });
+  expect(combined.cycleTable).toHaveLength(16);
+
+  await service.deleteDataset(user.id, source.id);
+  expect(await Prediction.findById(combined.id)).toBeNull();
+  expect(await Notification.countDocuments({ predictionId: combined.id })).toBe(0);
+  expect(await AIInsight.countDocuments({ predictionId: combined.id })).toBe(0);
+  const { status, pipelineRun } = await service.getProcessingStatus(user.id, dependent.id);
+  expect(status).toBe('failed');
+  expect(pipelineRun.errors.join(' ')).toMatch(/source upload was deleted/);
+  expect((await PipelineRun.findById(pipelineRunId)).status).toBe('failed');
+  const remaining = await Prediction.findOne({ datasetId: independent.id });
+  expect((await Vehicle.findById(vehicle.id)).latestPredictionId.toString()).toBe(remaining.id);
+  await expect(storage.readRaw(dependent.storage, vehicle.id)).resolves.toBeInstanceOf(Buffer);
+});
 test('success records real stage times and authoritative model report, once per run', async () => {
   jest.spyOn(ml, 'predict').mockResolvedValue({ available: true, result: validML() });
   const dataset = await upload();

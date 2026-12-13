@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { useApp } from '../context/AppContext';
 import useVehicleDetail from '../hooks/useVehicleDetail';
 import {
@@ -29,41 +29,56 @@ export default function DataIngestion() {
   const [datasetToDelete, setDatasetToDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const uploadAttempt = useRef(null);
+  const vehicleId = v?.id;
+  const currentVehicleId = useRef(null);
+  const datasetRequest = useRef(null);
+
+  useLayoutEffect(() => {
+    currentVehicleId.current = vehicleId;
+    return () => {
+      currentVehicleId.current = null;
+      datasetRequest.current = null;
+      uploadAttempt.current?.abort();
+    };
+  }, [vehicleId]);
 
   const onFileChange = () => {
     setUploadError('');
     setUploadSuccess('');
   };
 
-  const loadDatasets = useCallback(async () => {
-    if (!v?.id) return;
+  const loadDatasets = useCallback(async (signal) => {
+    if (!vehicleId || currentVehicleId.current !== vehicleId || signal?.aborted) return;
+    const request = {};
+    datasetRequest.current = request;
+    const isCurrent = () => datasetRequest.current === request && currentVehicleId.current === vehicleId && !signal?.aborted;
     setLoadingList(true);
     try {
-      const res = await fetchDatasetsForVehicle(v.id);
+      const res = await fetchDatasetsForVehicle(vehicleId);
+      if (!isCurrent()) return;
       const list = res?.datasets || [];
       setDatasetsList(list);
       setLatestDs((prev) => {
-        if (prev && list.some((d) => (d.id || d._id) === (prev.id || prev._id))) {
-          return list.find((d) => (d.id || d._id) === (prev.id || prev._id));
-        }
-        return list[0] || null;
+        const selected = prev && list.find((d) => (d.id || d._id) === (prev.id || prev._id));
+        return selected || list[0] || null;
       });
     } catch (err) {
-      console.warn('Failed to fetch vehicle datasets:', err);
+      if (isCurrent()) console.warn('Failed to fetch vehicle datasets:', err);
     } finally {
-      setLoadingList(false);
+      if (isCurrent()) setLoadingList(false);
     }
-  }, [v?.id]);
+  }, [vehicleId]);
 
   useEffect(() => {
     setLatestDs(null);
+    setDatasetsList([]);
+    setLoadingList(false);
     setPipelineRunId(null);
     setProcessingStatus(null);
     setUploading(false);
     setUploadStage('');
     loadDatasets();
-    return () => uploadAttempt.current?.abort();
-  }, [v?.id, loadDatasets]);
+  }, [loadDatasets]);
 
   const onSavedStatus = useCallback((state) => {
     setLatestDs((previous) =>
@@ -106,13 +121,13 @@ export default function DataIngestion() {
       if (attempt.signal.aborted) return;
       if (retry) retry();
       if (refreshPredictions) refreshPredictions();
-      await loadDatasets();
+      await loadDatasets(attempt.signal);
       if (attempt.signal.aborted) return;
       setUploadStage('');
       setUploadSuccess(`Finished processing "${file.name}". See the saved results for the analyses available for this file.`);
     } catch (err) {
       if (attempt.signal.aborted) return;
-      await loadDatasets();
+      await loadDatasets(attempt.signal);
       if (attempt.signal.aborted) return;
       setUploadStage('');
       setUploadError(err?.message || 'Failed to process battery dataset.');
