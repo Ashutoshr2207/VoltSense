@@ -257,7 +257,44 @@ In the captured session (**Reed Parmar**, vehicle `My EV` — `Tesla · Model 3 
 
 ---
 
-## 6. Key Talking Points for Your Presentation
+## 6. NASA Battery Dataset Reference (PPT Data Dictionary)
+
+Source dataset: [Kaggle — NASA Battery Dataset (`patrickfleith/nasa-battery-dataset`)](https://www.kaggle.com/datasets/patrickfleith/nasa-battery-dataset)
+
+| Column / Field Name | What the Column Consists Of | Attribute / Data Type |
+| :--- | :--- | :--- |
+| `cycle` | Top-level structure containing the operations performed during a battery cycle, such as charge, discharge, and impedance | Nominal / Categorical |
+| `type` | Identifies the operation being performed: `charge`, `discharge`, or `impedance` | Nominal |
+| `ambient_temperature` | Ambient temperature surrounding the battery, measured in °C | Continuous / Ratio |
+| `time` | Date and time at which the cycle/operation starts | Temporal / Date-Time |
+| `Voltage_measured` | Battery terminal voltage measured during the operation, in Volts | Continuous / Ratio |
+| `Current_measured` | Battery output current measured during the operation, in Amperes | Continuous / Ratio |
+| `Temperature_measured` | Battery temperature measured during the operation, in °C | Continuous / Interval |
+| `Current_charge` | Current measured at the charger during charging, or at the load during discharge, in Amperes | Continuous / Ratio |
+| `Voltage_charge` | Voltage measured at the charger during charging, or at the load during discharge, in Volts | Continuous / Ratio |
+| `Time` | Time elapsed during the individual operation/cycle, measured in seconds | Continuous / Ratio |
+| `Capacity` | Battery discharge capacity measured in Ampere-hours (Ah), when discharged down to 2.7 V | Continuous / Ratio |
+| `Sense_current` | Current flowing through the impedance-test sense branch, in Amperes | Continuous / Ratio |
+| `Battery_current` | Current flowing through the battery branch during impedance measurement, in Amperes | Continuous / Ratio |
+| `Current_ratio` | Ratio between the sense-branch current and battery-branch current | Continuous / Ratio |
+| `Battery_impedance` | Battery impedance calculated from the raw impedance-test measurements, in Ohms | Continuous / Ratio |
+| `Rectified_impedance` | Calibrated and smoothed battery impedance, in Ohms | Continuous / Ratio |
+| `Re` | Estimated electrolyte resistance of the battery, in Ohms | Continuous / Ratio |
+| `Rct` | Estimated charge-transfer resistance, in Ohms | Continuous / Ratio |
+
+---
+
+## 7. Project Functionality, Implementation & Future Expansion (PPT Summary)
+
+- **User & EV Profile Management:** Develop the React frontend with secure authentication, user profiles, and EV management, including vehicle details, battery capacity, VIN, and specifications.
+- **Battery Data Processing & Prediction:** Upload and validate battery telemetry CSV files through the Node.js/Express backend, process cycle-level data, and generate SOH, RUL, degradation trends, and battery diagnostics. A Python ML pipeline uses NASA battery data with Random Forest and Gradient Boosting models.
+- **Explainable Battery Insights & Recommendations:** Analyze factors such as temperature, charging cycles, capacity degradation, internal resistance, and cell imbalance to provide battery-health insights, alerts, and maintenance recommendations.
+- **Monitoring & EV Assistance:** Provide an interactive dashboard with SOH, RUL, battery status, degradation trends, prediction history, alerts, and nearby EV charging stations using live/manual location with OpenStreetMap-based data.
+- **Future Expansion:** Extend the platform with real-time BMS/CAN telemetry, per-car-model training, cell-level monitoring, direct ML-model integration, fleet management, multi-vehicle monitoring, and advanced predictive maintenance.
+
+---
+
+## 8. Key Talking Points for Your Presentation
 
 - **Scientific Integrity & Honesty:** VoltSense visibly distinguishes `EMPIRICAL`, `MEASURED`, `EXTRACTED`, and `MODEL (EXP.)` values, rejects data leakage via strictly causal `t-1..t-5` features and battery-disjoint splits, and keeps experimental models gated/labeled rather than hiding negative baselines.
 - **Longitudinal Continuity:** Uploading `first.csv` then `second.csv` stitches Cycles `1–42` and `43–84` together (`97.9%` -> `95.5%` SOH, `110.73 Ah` -> `105.70 Ah`) while preserving the Cycle 1 baseline.
