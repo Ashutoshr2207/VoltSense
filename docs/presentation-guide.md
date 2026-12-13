@@ -239,21 +239,67 @@ In the captured session (**Reed Parmar**, vehicle `My EV` — `Tesla · Model 3 
 - **Load-Step Internal Resistance (`49.06 mΩ`):** Median of `(|V - V_load| / |I_load|) * 1000` mΩ (filtered to `(0, 1000)` mΩ).
 - **Operational Time Share (`38.9%` charging):** Integrates elapsed `dt` split by NASA current convention: Discharge (`I < -0.05 A`), Charge (`I > 0.05 A`), Rest (`|I| <= 0.05 A`).
 
-### 5.2 Machine Learning Architecture & Anti-Leakage Design (`ml-service/`)
-1. **13 Causal Features (`features.py`, contract `capacity-history-v2`):**
-   - *Cycle basis:* `cycle_idx` ($t$), `log_cycle` ($\ln(1+t)$), `cycle_squared` ($t^2$), `cycle_sqrt` ($\sqrt{t}$).
-   - *Strictly past capacity lags ($< t$):* `cap_lag1` ($Q[t-1]$), `cap_lag2` ($Q[t-2]$), `cap_lag5` ($Q[t-5]$).
-   - *Rolling means:* `cap_roll3`, `cap_roll5`.
-   - *Degradation rates:* `deg_rate` ($(Q[1] - Q[t-1]) / (t-2)$), `deg_rate5` ($(Q[t-5] - Q[t-1]) / 4$).
-   - *Reference & cumulative drop:* `initial_cap` ($Q[1]$), `cap_drop_pct` ($100 \times (Q[1] - Q[t-1]) / Q[1]$).
-   - **Why `MIN_CYCLES = 7`?** Computing `cap_lag5` and `cap_roll5` strictly *before* cycle $t$ requires 6 prior cycles ($t \ge 7$).
-2. **Models & Observed-EOL Policy (`models/canonical/manifest.json`, `rul_policy.py`):**
-   - **Capacity model:** `GradientBoostingRegressor` (`bundle['capacity']`).
-   - **RUL model:** `RandomForestRegressor` (`bundle['rul']`), guarded by `observed-eol-terminal-v1`: if supplied history has already crossed $\le 80\%$ SOH, `rul` is forced to `0` without calling the RUL regressor.
-3. **Why Current Inference Is Marked Experimental (`approved: false`):**
-   - Legacy notebooks split cycles randomly across train/test for the same battery ID, inflating apparent $R^2$ to `0.88–0.94`.
-   - VoltSense rebuilt the pipeline with **strict battery-disjoint NASA splits** (`train`: `B0005, B0006, B0025, B0027, B0028, B0029, B0046, B0047`; `val`: `B0007, B0030, B0048`; `test`: `B0018, B0031, B0032`), scalers fitted strictly on training data, and SHA-256 verified manifests (`model_loader.py`).
-   - Per [approval-review.json](../ml-service/models/canonical/approval-review.json), `nasa-20261016-candidate-v3` remains **unapproved (`is_experimental: true`)** because only 1 held-out test battery had observed EOL crossings and capacity RMSE did not beat the persistence baseline. Therefore, the UI clearly labels predictions `Model (Exp.)` and `analysisPipelineService.js` applies a scale-mismatch guard (`modelSoh < 50%` falls back to empirical SOH, which is why the 110 Ah EV pack displays `95.5%` empirical SOH alongside the ML `304` cycles RUL).
+### 5.2 Machine Learning Architecture, Features & Exact Metrics (`ml-service/`)
+
+#### 1. Why Regression Metrics (MAE, RMSE, $R^2$, Pearson $r$) — Not Classification Precision/Recall
+VoltSense's ML service solves **two continuous regression problems**, not classification:
+- **Target 1 — Discharge Capacity (`Ah`):** Predicts usable capacity at cycle $t$, then derives $\text{SOH (\%)} = \min(100,\ 100 \times \text{capacity} / Q[1])$.
+- **Target 2 — Remaining Useful Life (`completed_discharge_cycles`):** Predicts how many cycles remain before capacity first crosses $\le 80\%$ of Cycle 1 capacity (`EOL`).
+
+Because outputs are continuous numbers rather than discrete class labels, performance is evaluated with **MAE** (Mean Absolute Error), **RMSE** (Root Mean Squared Error), **$R^2$** (Coefficient of Determination), and **Pearson $r$** rather than classification accuracy/precision/recall. Health badges (`Healthy >= 90%`, `Attention 80–89%`, `Critical < 80%`) are deterministic thresholds applied afterward.
+
+#### 2. All 13 Causal Input Features (`features.py`, Contract `capacity-history-v2`)
+Every feature for target cycle $t$ is computed **strictly from prior completed cycles $1 \dots t-1$** (`prev = caps[:-1]` in `build_row()`). Observed capacity $Q[t]$ is validated for the terminal EOL check but **never** enters the feature vector:
+
+| # | Feature Name | Formula | Purpose / Physical Intuition |
+| :---: | :--- | :--- | :--- |
+| 1 | `cycle_idx` | $t$ | Current completed discharge cycle index |
+| 2 | `log_cycle` | $\ln(1 + t)$ | Captures early logarithmic SEI-layer stabilization |
+| 3 | `cycle_squared` | $t^2$ | Captures accelerating late-life degradation ("knee" curvature) |
+| 4 | `cycle_sqrt` | $\sqrt{t}$ | Models diffusion-limited SEI growth scaling ($\propto \sqrt{t}$) |
+| 5 | `cap_lag1` | $Q[t-1]$ | Most recent completed discharge capacity (autoregressive anchor) |
+| 6 | `cap_lag2` | $Q[t-2]$ | Two-cycle lag to dampen single-cycle sensor/rest-rebound noise |
+| 7 | `cap_lag5` | $Q[t-5]$ | Five-cycle lookback anchor (enforces `MIN_CYCLES = 7`) |
+| 8 | `cap_roll3` | $\text{mean}(Q[t-3 : t])$ | Short 3-cycle local capacity moving average |
+| 9 | `cap_roll5` | $\text{mean}(Q[t-5 : t])$ | Smooth 5-cycle local capacity trend |
+| 10 | `deg_rate` | $(Q[1] - Q[t-1]) / (t - 2)$ | Cumulative average fade rate (Ah/cycle) since Cycle 1 |
+| 11 | `deg_rate5` | $(Q[t-5] - Q[t-1]) / 4$ | Recent 5-cycle local fade slope (sensitive to slope changes) |
+| 12 | `initial_cap` | $Q[1]$ | First completed discharge reference capacity (sets cell scale) |
+| 13 | `cap_drop_pct` | $100 \times (Q[1] - Q[t-1]) / Q[1]$ | Cumulative percentage capacity lost prior to cycle $t$ |
+
+- **Why `MIN_CYCLES = 7`?** Computing `cap_lag5` and `cap_roll5` strictly before cycle $t$ requires at least 6 prior cycles ($t \ge 7$).
+
+#### 3. Models, Preprocessing & Battery-Disjoint Splits (`training.py`, `manifest.json`)
+- **Pipeline (`scikit-learn 1.6.1`, `seed = 42`):** `Pipeline([('scale', StandardScaler()), ('regressor', estimator)])`, where `StandardScaler` is fitted **strictly on the training partition**.
+- **Model Selection (selected by lowest validation `battery_mean_mae` between `RandomForestRegressor` and `GradientBoostingRegressor`):**
+  - **Capacity (`bundle['capacity']`):** `GradientBoostingRegressor(n_estimators=100, max_depth=3, learning_rate=0.08, random_state=42)` — trained on **442 records across 8 batteries**.
+  - **RUL (`bundle['rul']`):** `RandomForestRegressor(n_estimators=200, max_depth=12, criterion='squared_error', random_state=42)` — trained on **159 strictly pre-EOL records across 3 non-censored training batteries** (censored batteries that never crossed 80% EOL are excluded rather than imputed).
+- **Strict Battery-Disjoint Partitions (14 NASA cells, zero overlap):**
+  - **Train (8 cells):** `B0005, B0006, B0025, B0027, B0028, B0029, B0046, B0047`
+  - **Validation (3 cells, 209 capacity rows):** `B0007, B0030, B0048` (`B0007` provides `117` pre-EOL + `45` post-EOL RUL rows)
+  - **Final Held-Out Test (3 cells, 194 capacity rows):** `B0018, B0031, B0032` (`B0018` provides `68` pre-EOL + `58` post-EOL RUL rows)
+- **Observed-EOL Terminal Guard (`rul_policy.py`, `observed-eol-terminal-v1`):** If the supplied cycle history has already crossed $\le 80\%$ SOH, `predict_rul()` forces `rul = 0` deterministically without calling the RUL regressor (blocking `58` positive raw regressor outputs on post-EOL test rows).
+
+#### 4. Exact Validation & Held-Out Test Metrics vs. Baselines (`manifest.json`)
+| Split / Task | Candidate Model | Candidate MAE | Candidate RMSE | Candidate $R^2$ | Pearson $r$ | Baseline Definition & Score |
+| :--- | :--- | :---: | :---: | :---: | :---: | :--- |
+| **Validation — Capacity (`209` rows, `3` cells)** | `GradientBoosting` | `0.0110 Ah` | `0.0163 Ah` | `0.9882` | `0.9945` | `RandomForest`: MAE `0.0136 Ah`, $R^2$ `0.9801` |
+| **Validation — SOH (`209` rows, `3` cells)** | `GradientBoosting` | `0.523 pp` | `0.812 pp` | `0.9911` | — | `RandomForest`: MAE `0.556 pp`, $R^2$ `0.9896` |
+| **Final Test — Capacity (`194` rows, `3` cells)** | `GradientBoosting` | `0.0124 Ah` | `0.0208 Ah` | `0.9812` | `0.9907` | Persistence ($Q[t-1]$): MAE `0.0139 Ah`, **RMSE `0.0207 Ah`**, $R^2$ `0.9814` |
+| **Final Test — SOH (`194` rows, `3` cells)** | `GradientBoosting` | `0.509 pp` | `1.050 pp` | `0.9891` | `0.9946` | Persistence: MAE `0.549 pp`, **RMSE `1.019 pp`**, $R^2$ `0.9898` |
+| **Final Test — RUL Pre-EOL Raw (`68` rows, `B0018`)** | `RandomForest` | `8.70 cycles` | `10.87 cycles` | `0.6934` | `0.8847` | Train-mean baseline: MAE `17.16 cyc`, RMSE `19.91 cyc`, $R^2$ `-0.0289` |
+| **Final Test — RUL Serving Pre-EOL (`68` rows, `B0018`)** | `RandomForest` + rounding | `8.74 cycles` | `10.90 cycles` | `0.6918` | `0.8841` | Same-policy baseline: MAE `17.18 cyc`, RMSE `19.94 cyc`, $R^2$ `-0.0318` |
+| **Final Test — RUL Observed EOL (`58` rows, `B0018`)** | `observed-eol-terminal-v1` | `0.0 cycles` | `0.0 cycles` | — | — | `positive_terminal_rul = 0` (`58` raw post-EOL leaks blocked) |
+
+*(Note: `all_observed` RUL serving across all `126` rows of `B0018` reports MAE `4.71 cycles`, RMSE `8.00 cycles`, $R^2$ `0.8728`, but `manifest.json` explicitly warns to quote `pre_eol` for forecasting accuracy because `all_observed` includes `58` deterministic zero rows.)*
+
+#### 5. Why Current Inference Is Marked Experimental (`approved: false`)
+- Legacy notebooks split cycles randomly across train/test for the same battery ID, inflating apparent $R^2$ to `0.88–0.94` via target leakage (`ML_LEAKAGE_AUDIT.md`).
+- Under strict battery-disjoint evaluation in [approval-review.json](../ml-service/models/canonical/approval-review.json), `nasa-20261016-candidate-v3` remains **unapproved (`is_experimental: true`, confidence `calibrated: false`)** for three documented reasons:
+  1. Held-out batteries (`B0018, B0031, B0032`) had been previously inspected (`previously_inspected_test: true`), making this a confirmation rerun rather than a fresh blind test.
+  2. Only **1** held-out test battery (`B0018`) had observed 80% EOL crossings—insufficient evidence across batteries for production deployment.
+  3. Capacity **RMSE** (`0.0208 Ah`) / SOH **RMSE** (`1.050 pp`) did not beat the persistence baseline (`0.0207 Ah` / `1.019 pp`).
+- Consequently, the UI labels predictions `Model (Exp.)`, `model_loader.py` verifies SHA-256 + feature/policy contracts on load, and `analysisPipelineService.js` applies a scale-mismatch guard (`modelSoh < 50%` falls back to empirical SOH, which is why the 110 Ah EV pack displays `95.5%` empirical SOH alongside the ML `304` cycles RUL).
 
 ---
 
