@@ -63,7 +63,7 @@ async function execute(pipelineRunId, options) {
       predQuery['prediction.selectedBatteryId'] = parsed.selectedBatteryId;
     }
     const priorPredictions = await Prediction.find(predQuery)
-      .sort({ measurementDate: 1, createdAt: 1 });
+      .sort({ measurementDate: 1, createdAt: 1 }).select('cycleTable').lean();
 
     // Combine historical cycles across successive uploads for this vehicle
     const cycleMap = new Map();

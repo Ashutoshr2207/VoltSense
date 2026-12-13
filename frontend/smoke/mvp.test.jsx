@@ -54,6 +54,19 @@ test('saved model failure and stages survive remount without selecting or upload
   expect(screen.getByText(/service_error_503:MODEL_UNAVAILABLE/)).toBeTruthy();
 });
 
+test('the status panel observes the upload poll and returns to standalone refresh when it ends', async () => {
+  const status = failed('service_error_503:MODEL_UNAVAILABLE');
+  const view = render(<DatasetStatusPanel dataset={dataset} pipelineRunId="r1" processingStatus={status} />);
+  expect(screen.getByText(/Model predictions unavailable/)).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Refresh saved status' }).disabled).toBe(true);
+  expect(mocks.status).not.toHaveBeenCalled();
+
+  view.rerender(<DatasetStatusPanel dataset={dataset} pipelineRunId="r1" />);
+  await screen.findByText(/Model predictions unavailable/);
+  expect(mocks.status).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole('button', { name: 'Refresh saved status' }).disabled).toBe(false);
+});
+
 test.each(['unreachable', 'timeout', 'invalid_json', 'service_error_422:INVALID_ML_INPUT'])(
   'communication/input failure %s is not mislabeled as a missing model', async (reason) => {
     mocks.status.mockResolvedValue(failed(reason));

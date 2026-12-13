@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useApp } from '../context/AppContext';
 import useVehicleDetail from '../hooks/useVehicleDetail';
 import {
@@ -25,8 +25,10 @@ export default function DataIngestion() {
   const [datasetsList, setDatasetsList] = useState([]);
   const [loadingList, setLoadingList] = useState(false);
   const [pipelineRunId, setPipelineRunId] = useState(null);
+  const [processingStatus, setProcessingStatus] = useState(null);
   const [datasetToDelete, setDatasetToDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  const uploadAttempt = useRef(null);
 
   const onFileChange = () => {
     setUploadError('');
@@ -56,7 +58,11 @@ export default function DataIngestion() {
   useEffect(() => {
     setLatestDs(null);
     setPipelineRunId(null);
+    setProcessingStatus(null);
+    setUploading(false);
+    setUploadStage('');
     loadDatasets();
+    return () => uploadAttempt.current?.abort();
   }, [v?.id, loadDatasets]);
 
   const onSavedStatus = useCallback((state) => {
@@ -68,38 +74,53 @@ export default function DataIngestion() {
   }, []);
 
   const handleAnalyze = async (file) => {
-    if (!file || !v?.id) return;
+    if (!file || !v?.id || uploading) return;
+    const attempt = new AbortController();
+    uploadAttempt.current = attempt;
     setUploading(true);
     setUploadError('');
     setUploadSuccess('');
     setPipelineRunId(null);
+    setProcessingStatus(null);
     try {
       setUploadStage('Verifying file format…');
       const dataset = await uploadDataset(v.id, file, 'user_upload');
-      setUploadStage('Validating schema and telemetry headers…');
-      setLatestDs(dataset);
+      if (!attempt.signal.aborted) {
+        setUploadStage('Validating schema and telemetry headers…');
+        setLatestDs(dataset);
+      }
       const run = await triggerProcessing(dataset.id);
+      if (attempt.signal.aborted) return;
       setPipelineRunId(run.pipelineRunId);
       await waitForProcessing(dataset.id, {
         pipelineRunId: run.pipelineRunId,
+        signal: attempt.signal,
         onStatus: (state) => {
+          setProcessingStatus(state);
           const active = Object.entries(state.pipelineRun?.stages || {}).filter(([, stage]) => stage.status === 'processing');
           setUploadStage(active.length ? active.map(([name]) => name.replace(/([A-Z])/g, ' $1')).join(', ') : 'Processing dataset…');
         }
       });
       setUploadStage('Refreshing battery models…');
       if (refreshVehicles) await refreshVehicles();
+      if (attempt.signal.aborted) return;
       if (retry) retry();
       if (refreshPredictions) refreshPredictions();
       await loadDatasets();
+      if (attempt.signal.aborted) return;
       setUploadStage('');
-      setUploadSuccess(`Successfully ingested and processed "${file.name}". SOH, RUL, and anomaly metrics are updated.`);
+      setUploadSuccess(`Finished processing "${file.name}". See the saved results for the analyses available for this file.`);
     } catch (err) {
+      if (attempt.signal.aborted) return;
       await loadDatasets();
+      if (attempt.signal.aborted) return;
       setUploadStage('');
       setUploadError(err?.message || 'Failed to process battery dataset.');
     } finally {
-      setUploading(false);
+      if (uploadAttempt.current === attempt) {
+        uploadAttempt.current = null;
+        if (!attempt.signal.aborted) setUploading(false);
+      }
     }
   };
 
@@ -193,53 +214,23 @@ export default function DataIngestion() {
             disabled={!v?.id}
             serverReport={latestDs?.analysisReport?.length ? latestDs.analysisReport : null}
           />
-          <DatasetStatusPanel dataset={latestDs} pipelineRunId={pipelineRunId} onStatus={onSavedStatus} />
+          <DatasetStatusPanel
+            dataset={latestDs} pipelineRunId={pipelineRunId} onStatus={onSavedStatus}
+            processingStatus={uploading ? processingStatus : undefined}
+          />
         </div>
 
         {/* Guidance and Format Specs */}
         <div className="lg:col-span-4 space-y-space-md">
-          <Card title="Supported CSV Columns" subtitle="Standard EV battery logging format">
-            <div className="space-y-3 text-xs">
-              <p className="text-on-surface-variant leading-relaxed">
-                VoltSense accepts multi-channel telemetry logs. The pipeline parses and aligns:
-              </p>
-              <ul className="space-y-2 text-on-surface font-mono">
-                <li className="flex items-center justify-between p-2 rounded-lg bg-surface-container-low border border-surface-container-highest/60">
-                  <span>time / timestamp</span>
-                  <span className="text-primary font-bold">Required</span>
-                </li>
-                <li className="flex items-center justify-between p-2 rounded-lg bg-surface-container-low border border-surface-container-highest/60">
-                  <span>voltage / pack_voltage</span>
-                  <span className="text-primary font-bold">Required</span>
-                </li>
-                <li className="flex items-center justify-between p-2 rounded-lg bg-surface-container-low border border-surface-container-highest/60">
-                  <span>current / pack_current</span>
-                  <span className="text-primary font-bold">Required</span>
-                </li>
-                <li className="flex items-center justify-between p-2 rounded-lg bg-surface-container-low border border-surface-container-highest/60">
-                  <span>temperature</span>
-                  <span className="text-emerald-700 dark:text-emerald-400 font-semibold">Recommended</span>
-                </li>
-                <li className="flex items-center justify-between p-2 rounded-lg bg-surface-container-low border border-surface-container-highest/60">
-                  <span>soc, capacity</span>
-                  <span className="text-on-surface-variant">Optional</span>
-                </li>
-              </ul>
-              <div className="pt-2 border-t border-surface-container-highest/60 text-[11px] text-on-surface-variant space-y-1.5">
-                <p className="font-semibold text-on-surface">Longitudinal Multi-Period Tracking:</p>
-                <p>
-                  To track a vehicle's battery health evolving over time across successive uploads, use the sequential 150-day datasets in <code>sample_data/</code>:
-                </p>
-                <ul className="list-disc pl-4 space-y-0.5 font-mono text-[10px]">
-                  <li><code>sample_data/tesla/first.csv</code> (Cycles 1–30, Baseline SOH ~98.5%)</li>
-                  <li><code>sample_data/tesla/second.csv</code> (Cycles 31–60, Day 151–300 update)</li>
-                  <li><code>sample_data/tesla/third.csv</code> (Cycles 61–90, Day 301–450 update)</li>
-                </ul>
-                <p className="text-[10px]">
-                  Also available for <code>byd_atto/</code>, <code>tata_nexon/</code>, and <code>hyundai_ioniq/</code>. Successive uploads merge seamlessly without resetting baseline capacity.
-                </p>
-              </div>
-            </div>
+          <Card title="What to include in your file">
+            <ul className="space-y-2 text-body-sm text-on-surface-variant">
+              <li><strong className="text-on-surface">Battery health and life</strong> uses cycle numbers and at least seven consecutive completed discharge capacities in Ah, starting at cycle 1.</li>
+              <li><strong className="text-on-surface">Charging sessions</strong> use time or timestamp and current readings.</li>
+              <li><strong className="text-on-surface">Anomaly screening</strong> uses available voltage, temperature, current, or state of charge readings.</li>
+            </ul>
+            <p className="mt-3 text-body-sm text-on-surface-variant">
+              To try successive uploads, use the three files in order in the matching vehicle folder under <code>sample_data/</code>.
+            </p>
           </Card>
         </div>
       </div>

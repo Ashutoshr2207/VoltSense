@@ -137,29 +137,19 @@ export function AppProvider({ children }) {
   // for a vehicle, then merges that detail onto the vehicle's list entry so
   // BatteryAnalysis can render real loss-breakdown/recommendations/metrics.
   const loadVehicleDetail = useCallback(async (vehicleId) => {
+    const token = localStorage.getItem('voltsense_token');
     try {
+      const datasets = fetchDatasetsForVehicle(vehicleId).catch(() => null);
       const predResult = await fetchPredictionsForVehicle(vehicleId, { pageSize: 1, sortOrder: 'desc' });
       const latestPrediction = predResult.predictions?.[0] || null;
-
-      let insight = null;
-      if (latestPrediction) {
-        try {
-          insight = await fetchInsightsForPrediction(latestPrediction.id);
-        } catch (error) {
-          // Insights may not exist yet for this prediction; not fatal.
-        }
-      }
-
-      let dataset = null;
-      try {
-        const dsResult = await fetchDatasetsForVehicle(vehicleId);
-        dataset = dsResult.datasets?.find((d) => d.id === latestPrediction?.datasetId) || dsResult.datasets?.[0] || null;
-      } catch (error) {
-        // No datasets yet; not fatal.
-      }
+      const [insight, dsResult] = await Promise.all([
+        latestPrediction ? fetchInsightsForPrediction(latestPrediction.id).catch(() => null) : null,
+        datasets,
+      ]);
+      const dataset = dsResult?.datasets?.find((d) => d.id === latestPrediction?.datasetId) || dsResult?.datasets?.[0] || null;
 
       setVehicles((prev) =>
-        prev.map((v) =>
+        token !== localStorage.getItem('voltsense_token') ? prev : prev.map((v) =>
           v.id === vehicleId ? mergeVehicleDetail(v, { prediction: latestPrediction, insight, dataset }) : v
         )
       );
@@ -191,9 +181,9 @@ export function AppProvider({ children }) {
   }, [refreshVehicles, loadVehicleDetail]);
 
   const loadUserData = useCallback(async () => {
+    const notificationsRequest = refreshNotifications();
     const mapped = await refreshVehicles();
-    await refreshPredictions(mapped);
-    await refreshNotifications();
+    await Promise.all([refreshPredictions(mapped), notificationsRequest]);
     return mapped;
   }, [refreshVehicles, refreshPredictions, refreshNotifications]);
 

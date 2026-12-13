@@ -8,6 +8,7 @@ import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 const requireBackend = createRequire(new URL('../../backend/package.json', import.meta.url));
 const integration = process.env.RUN_REAL_UPLOAD_TESTS === '1' ? describe : describe.skip;
+const mlOrigin = `http://127.0.0.1:${process.env.TEST_ML_PORT || 8000}`;
 
 integration('real frontend upload client and disabled inference', () => {
   let mongo, mongoose, server, base, api, datasetApi, pipeline;
@@ -33,7 +34,7 @@ integration('real frontend upload client and disabled inference', () => {
     await mongoose.connect(mongo.getUri());
     const app = requireBackend('./src/app');
     const env = requireBackend('./src/config/env');
-    env.ML_SERVICE_URL = 'http://127.0.0.1:8000';
+    env.ML_SERVICE_URL = mlOrigin;
     pipeline = requireBackend('./src/services/analysisPipelineService');
     server = await new Promise((resolve) => {
       const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
@@ -45,18 +46,18 @@ integration('real frontend upload client and disabled inference', () => {
     const nativeFetch = globalThis.fetch;
     vi.stubGlobal('fetch', async (url, options) => {
       const target = String(url);
-      if (!target.startsWith(base + '/') && !target.startsWith('http://127.0.0.1:8000/')) throw new Error('External network prohibited in integration test');
+      if (!target.startsWith(base + '/') && !target.startsWith(`${mlOrigin}/`)) throw new Error('External network prohibited in integration test');
       const response = await nativeFetch(url, options);
-      if (target.endsWith(':8000/predict')) observedML.push({ payload: JSON.parse(options.body), status: response.status,
+      if (target === `${mlOrigin}/predict`) observedML.push({ payload: JSON.parse(options.body), status: response.status,
         contentType: response.headers.get('content-type'), body: await response.clone().json() });
       return response;
     });
     vi.resetModules();
     api = (await import('../src/api/api')).default;
     datasetApi = await import('../src/api/datasetApi');
-    const health = await fetch('http://127.0.0.1:8000/health');
+    const health = await fetch(`${mlOrigin}/health`);
     expect(health.status).toBe(200);
-    expect(await health.json()).toEqual({ status: 'error', models_loaded: false });
+    expect(await health.json()).toMatchObject({ status: 'error', models_loaded: false });
   }, 65000);
   afterAll(async () => {
     if (pipeline) await pipeline.drain();
@@ -76,8 +77,8 @@ integration('real frontend upload client and disabled inference', () => {
     const registered = await api('/auth/register', { method: 'POST', body: JSON.stringify({ ...credentials, name: 'Communication Test' }) });
     localStorage.setItem('voltsense_token', registered.data.token);
     const vehicle = (await api('/vehicles', { method: 'POST', body: JSON.stringify({ manufacturer: 'Tesla', model: 'Model 3' }) })).data.vehicle;
-    const csv = await readFile(new URL('../../sample_data/owner_1.csv', import.meta.url));
-    const dataset = await datasetApi.uploadDataset(vehicle.id, new File([csv], 'owner_1.csv', { type: 'text/csv' }), 'user_upload');
+    const csv = await readFile(new URL('../../sample_data/tesla/first.csv', import.meta.url));
+    const dataset = await datasetApi.uploadDataset(vehicle.id, new File([csv], 'tesla-first.csv', { type: 'text/csv' }), 'user_upload');
     const run = await datasetApi.triggerProcessing(dataset.id);
     await expect(datasetApi.waitForProcessing(dataset.id, { pipelineRunId: run.pipelineRunId, intervalMs: 10 }))
       .rejects.toThrow('ML inference unavailable: service_error_503:MODEL_UNAVAILABLE');

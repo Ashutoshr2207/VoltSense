@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
+import React, { lazy, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import BatteryChatbot from './BatteryChatbot';
+import DeferredContent from './DeferredContent';
+
+const BatteryChatbot = lazy(() => import('./BatteryChatbot'));
 
 /**
  * FloatingChatbot
@@ -12,10 +14,10 @@ export default function FloatingChatbot() {
   const [isOpen, setIsOpen] = useState(false);
 
   return (
-    <div className="fixed bottom-6 right-6 z-50 flex flex-col items-end">
+    <div className="fixed bottom-20 right-4 md:bottom-6 md:right-6 z-50 flex flex-col items-end">
       {/* Expanded Chatbot Window */}
       {isOpen && (
-        <div className="mb-4 w-[380px] sm:w-[420px] max-w-[calc(100vw-2rem)] h-[560px] max-h-[calc(100vh-7rem)] shadow-2xl rounded-2xl border border-surface-container-highest bg-surface-container-lowest flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-200">
+        <div className="mb-4 w-[380px] sm:w-[420px] max-w-[calc(100vw-2rem)] h-[560px] max-h-[calc(100dvh-11rem)] md:max-h-[calc(100dvh-7rem)] shadow-2xl rounded-2xl border border-surface-container-highest bg-surface-container-lowest flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-200">
           {/* Header */}
           <div className="px-4 py-3 bg-surface-container-low border-b border-surface-container-highest/80 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
@@ -43,14 +45,15 @@ export default function FloatingChatbot() {
             </button>
           </div>
 
-          {/* Embedded BatteryChatbot */}
           <div className="flex-1 overflow-hidden flex flex-col">
-            <BatteryChatbot
-              key={activeVehicle?.id || 'no-vehicle'}
-              vehicle={activeVehicle}
-              latestPredictionId={activeVehicle?.latestPredictionId}
-              className="h-full border-none rounded-none shadow-none"
-            />
+            <DeferredContent label="battery assistant">
+              <BatteryChatbot
+                key={activeVehicle?.id || 'no-vehicle'}
+                vehicle={activeVehicle}
+                latestPredictionId={activeVehicle?.latestPredictionId}
+                className="h-full border-none rounded-none shadow-none"
+              />
+            </DeferredContent>
           </div>
         </div>
       )}
@@ -64,6 +67,7 @@ export default function FloatingChatbot() {
             ? 'bg-slate-800 text-white dark:bg-slate-700'
             : 'bg-primary text-on-primary hover:scale-105 hover:shadow-xl hover:shadow-primary/25'
         }`}
+        aria-expanded={isOpen}
         aria-label={isOpen ? 'Close AI Battery Assistant' : 'Open AI Battery Assistant'}
       >
         {/* Animated Green Pulse Indicator */}

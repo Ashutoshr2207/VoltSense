@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from 'vitest';
-import { waitForProcessing } from '../src/api/datasetApi';
+import { fetchDatasetsForVehicle, waitForProcessing } from '../src/api/datasetApi';
 import { mapVehicle, mergeVehicleDetail, mapPredictionRow } from '../src/utils/mappers';
-afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+afterEach(() => { localStorage.clear(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 function mockStates(states) {
   const fetch = vi.fn();
   for (const state of states) fetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ success: true, data: state }) });
@@ -10,6 +10,32 @@ function mockStates(states) {
   return fetch;
 }
 const run = (status, extra = {}) => ({ id: 'run1', status, stages: {}, ...extra });
+
+test('shares pending dataset reads within a session and retries with fresh data after completion', async () => {
+  const first = { datasets: [{ id: 'first' }] };
+  const second = { datasets: [{ id: 'second' }] };
+  const fetch = mockStates([first, second]);
+  localStorage.setItem('voltsense_token', 'dataset-session');
+  const firstRead = fetchDatasetsForVehicle('vehicle');
+  expect(fetchDatasetsForVehicle('vehicle')).toBe(firstRead);
+  expect(await firstRead).toEqual(first);
+  expect(await fetchDatasetsForVehicle('vehicle')).toEqual(second);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+test('a stale unauthorized dataset response cannot clear a new session', async () => {
+  let rejectOldSession;
+  const fetch = vi.fn().mockImplementationOnce(() => new Promise((resolve) => { rejectOldSession = resolve; }))
+    .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ data: { datasets: [] } }) });
+  vi.stubGlobal('fetch', fetch);
+  localStorage.setItem('voltsense_token', 'old-session');
+  const oldRead = fetchDatasetsForVehicle('vehicle');
+  localStorage.setItem('voltsense_token', 'new-session');
+  expect(await fetchDatasetsForVehicle('vehicle')).toEqual({ datasets: [] });
+  rejectOldSession({ ok: false, status: 401, json: async () => ({ message: 'Expired' }) });
+  await expect(oldRead).rejects.toThrow('Expired');
+  expect(localStorage.getItem('voltsense_token')).toBe('new-session');
+});
 test('polls until the actual run commits; does not infer success from elapsed time', async () => {
   const fetch = mockStates([{ status: 'processing', pipelineRun: run('processing') }, { status: 'processed', pipelineRun: run('completed') }]);
   const result = await waitForProcessing('dataset', { pipelineRunId: 'run1', intervalMs: 0 });
@@ -24,6 +50,16 @@ test('pipeline errors and changed attempts are surfaced', async () => {
 test('polling timeout says processing is ongoing, never completed', async () => {
   mockStates([{ status: 'processing', pipelineRun: run('processing') }]);
   await expect(waitForProcessing('dataset', { timeoutMs: 0 })).rejects.toThrow('still running');
+});
+test('aborting an upload status watch suppresses late updates and further polling', async () => {
+  const fetch = mockStates([{ status: 'processing', pipelineRun: run('processing') }]);
+  const controller = new AbortController();
+  const onStatus = vi.fn();
+  const pending = waitForProcessing('dataset', { signal: controller.signal, onStatus });
+  controller.abort();
+  await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  expect(onStatus).not.toHaveBeenCalled();
+  expect(fetch).toHaveBeenCalledTimes(1);
 });
 test('measured and model SOH remain distinct and null remains unknown', () => {
   const vehicle = mapVehicle({ id: 'v', latestSOH: null, manufacturer: 'Tesla', model: '3' });

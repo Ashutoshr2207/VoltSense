@@ -38,7 +38,10 @@ async function predict({ cycleTable, eolThreshold = 80, batteryId = null }) {
     let res;
     try {
       res = await fetch(url + '/predict', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cycleTable, eolThreshold, batteryId }), signal: controller.signal });
+        body: JSON.stringify({
+          cycleTable: cycleTable.map(({ cycle, capacity, batteryId: rowBatteryId }) => ({ cycle, capacity, batteryId: rowBatteryId })),
+          eolThreshold, batteryId,
+        }), signal: controller.signal });
     } catch (err) {
       return { available: false, reason: timedOut(err) ? 'timeout' : 'unreachable' };
     }

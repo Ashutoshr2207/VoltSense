@@ -1,12 +1,14 @@
 import { fetchDatasetsForVehicle } from '../api/datasetApi';
-import React from 'react';
+import React, { lazy } from 'react';
 import { useApp } from '../context/AppContext';
 import useVehicleDetail from '../hooks/useVehicleDetail';
 import { Card, Badge, Skeleton, Metric, PageHeader, EmptyState, ErrorState, Btn } from '../components/common/ui';
 import BatteryAssistant from '../components/dashboard/BatteryAssistant';
-import VehicleBattery3D from '../components/dashboard/VehicleBattery3D';
+import DeferredContent from '../components/common/DeferredContent';
 import { fmt, has, healthLabel, tempLabel, greeting } from '../utils/battery';
 import { formatRelativeTime } from '../utils/mappers';
+
+const VehicleBattery3D = lazy(() => import('../components/dashboard/VehicleBattery3D'));
 
 export default function Dashboard() {
   const { currentUser, setCurrentTab, setIsAddVehicleModalOpen, vehicles, vehiclesError, refreshVehicles } = useApp();
@@ -15,12 +17,18 @@ export default function Dashboard() {
   // Hooks must run on every render, including before the first vehicle is created.
   const [dsList, setDsList] = React.useState([]);
   const [dsState, setDsState] = React.useState('loading');
-  const loadDs = React.useCallback(() => {
-    if (!v?.id) { setDsList([]); setDsState('ready'); return; }
+  React.useEffect(() => {
+    setDsList([]);
+    if (!v?.id) { setDsState('ready'); return; }
+    let active = true;
     setDsState('loading');
-    fetchDatasetsForVehicle(v.id).then((r) => { setDsList(r.datasets || []); setDsState('ready'); }).catch(() => setDsState('error'));
+    fetchDatasetsForVehicle(v.id).then(({ datasets }) => {
+      if (!active) return;
+      setDsList(datasets || []);
+      setDsState('ready');
+    }).catch(() => { if (active) setDsState('error'); });
+    return () => { active = false; };
   }, [v?.id]);
-  React.useEffect(() => { loadDs(); }, [loadDs]);
 
   if (!loading && !vehicles.length) {
     return (
@@ -48,7 +56,8 @@ export default function Dashboard() {
   const ineligibles = latestReport.filter((a) => a.status === 'ineligible');
   const hasFailed = latestReport.some((a) => a.status === 'failed');
   const partial = latestDs?.status === 'processed' && (ineligibles.length > 0 || hasFailed);
-  const analysisStatus = dsState === 'error' ? { label: 'Could not load', tone: 'attention' }
+  const analysisStatus = dsState === 'loading' ? { label: 'Loading uploads…', tone: 'neutral' }
+    : dsState === 'error' ? { label: 'Could not load', tone: 'attention' }
     : !latestDs ? { label: 'No upload yet', tone: 'neutral' }
     : latestDs.status === 'failed' || hasFailed ? { label: 'Failed', tone: 'attention' }
     : latestDs.status === 'uploaded' ? { label: 'Uploaded; not processed', tone: 'neutral' }
@@ -283,81 +292,37 @@ export default function Dashboard() {
             title="3D Battery Pack Monitor" 
             subtitle={has(v?.soh) ? `${v?.name || 'EV Pack'} · ${fmt(v?.soh, 1)}% SOH` : 'Interactive skateboard architecture'}
           >
-            <VehicleBattery3D 
-              soh={typeof v?.soh === 'number' ? v.soh : null} 
-              height="h-[210px]" 
-            />
+            <div className="min-h-[210px]">
+              <DeferredContent label="battery preview">
+                <VehicleBattery3D soh={typeof v?.soh === 'number' ? v.soh : null} height="h-[210px]" />
+              </DeferredContent>
+            </div>
           </Card>
 
           <Card title="Quick Actions" subtitle="Navigate battery analytics modules.">
             <div className="flex flex-col gap-2">
-              <button
-                type="button"
-                onClick={() => setCurrentTab('analysis')}
-                className="w-full p-3 rounded-xl bg-surface-container-low hover:bg-surface-container text-left border border-surface-container-highest/80 flex items-center justify-between transition-colors cursor-pointer group"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="p-2 rounded-lg bg-surface-container-lowest text-primary shadow-2xs border border-surface-container-highest/60">
-                    <span className="material-symbols-outlined text-[20px]">battery_charging_full</span>
+              {[
+                ['analysis', 'battery_charging_full', 'text-primary', 'SOH & Remaining Life', 'Inspect battery health & 3D pack'],
+                ['anomalies', 'warning', 'text-amber-600', 'Battery Anomalies', 'Screen cell spread & thermal spikes'],
+                ['charging', 'ev_station', 'text-secondary', 'Charging & Telemetry', 'Verified sessions & public map'],
+                ['insights', 'insights', 'text-primary', 'Multi-Cycle Insights', 'Degradation timeline & explanations'],
+              ].map(([tab, icon, tone, title, description]) => (
+                <button
+                  key={tab} type="button" onClick={() => setCurrentTab(tab)}
+                  className="w-full p-3 rounded-xl bg-surface-container-low hover:bg-surface-container text-left border border-surface-container-highest/80 flex items-center justify-between transition-colors group"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className={`p-2 rounded-lg bg-surface-container-lowest shadow-2xs border border-surface-container-highest/60 ${tone}`}>
+                      <span aria-hidden="true" className="material-symbols-outlined text-[20px]">{icon}</span>
+                    </div>
+                    <div>
+                      <span className="font-semibold text-body-sm text-on-surface block group-hover:text-primary transition-colors">{title}</span>
+                      <span className="text-[11px] text-on-surface-variant">{description}</span>
+                    </div>
                   </div>
-                  <div>
-                    <span className="font-semibold text-body-sm text-on-surface block group-hover:text-primary transition-colors">SOH & Remaining Life</span>
-                    <span className="text-[11px] text-on-surface-variant">Inspect battery health & 3D pack</span>
-                  </div>
-                </div>
-                <span className="material-symbols-outlined text-on-surface-variant text-[18px] group-hover:translate-x-0.5 transition-transform">chevron_right</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setCurrentTab('anomalies')}
-                className="w-full p-3 rounded-xl bg-surface-container-low hover:bg-surface-container text-left border border-surface-container-highest/80 flex items-center justify-between transition-colors cursor-pointer group"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="p-2 rounded-lg bg-surface-container-lowest text-amber-600 shadow-2xs border border-surface-container-highest/60">
-                    <span className="material-symbols-outlined text-[20px]">warning</span>
-                  </div>
-                  <div>
-                    <span className="font-semibold text-body-sm text-on-surface block group-hover:text-primary transition-colors">Battery Anomalies</span>
-                    <span className="text-[11px] text-on-surface-variant">Screen cell spread & thermal spikes</span>
-                  </div>
-                </div>
-                <span className="material-symbols-outlined text-on-surface-variant text-[18px] group-hover:translate-x-0.5 transition-transform">chevron_right</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setCurrentTab('charging')}
-                className="w-full p-3 rounded-xl bg-surface-container-low hover:bg-surface-container text-left border border-surface-container-highest/80 flex items-center justify-between transition-colors cursor-pointer group"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="p-2 rounded-lg bg-surface-container-lowest text-secondary shadow-2xs border border-surface-container-highest/60">
-                    <span className="material-symbols-outlined text-[20px]">ev_station</span>
-                  </div>
-                  <div>
-                    <span className="font-semibold text-body-sm text-on-surface block group-hover:text-primary transition-colors">Charging & Telemetry</span>
-                    <span className="text-[11px] text-on-surface-variant">Verified sessions & public map</span>
-                  </div>
-                </div>
-                <span className="material-symbols-outlined text-on-surface-variant text-[18px] group-hover:translate-x-0.5 transition-transform">chevron_right</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setCurrentTab('insights')}
-                className="w-full p-3 rounded-xl bg-surface-container-low hover:bg-surface-container text-left border border-surface-container-highest/80 flex items-center justify-between transition-colors cursor-pointer group"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="p-2 rounded-lg bg-surface-container-lowest text-primary shadow-2xs border border-surface-container-highest/60">
-                    <span className="material-symbols-outlined text-[20px]">insights</span>
-                  </div>
-                  <div>
-                    <span className="font-semibold text-body-sm text-on-surface block group-hover:text-primary transition-colors">Multi-Cycle Insights</span>
-                    <span className="text-[11px] text-on-surface-variant">Degradation timeline & explanations</span>
-                  </div>
-                </div>
-                <span className="material-symbols-outlined text-on-surface-variant text-[18px] group-hover:translate-x-0.5 transition-transform">chevron_right</span>
-              </button>
+                  <span aria-hidden="true" className="material-symbols-outlined text-on-surface-variant text-[18px] group-hover:translate-x-0.5 transition-transform">chevron_right</span>
+                </button>
+              ))}
             </div>
           </Card>
 

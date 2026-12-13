@@ -239,13 +239,8 @@ export default function VehicleBattery3D({ soh = null, className = '', height = 
     dom.addEventListener('wheel', wheel, { passive: false });
     dom.addEventListener('click', click);
 
-    const io = typeof IntersectionObserver !== 'undefined'
-      ? new IntersectionObserver(([en]) => { visible = en.isIntersecting; }) : null;
-    io?.observe(container);
-
     const tick = () => {
       raf = requestAnimationFrame(tick);
-      if (!visible) return;
       t += 0.016;
       if (!dragging && !reduce) rotY += 0.0028;
       root.rotation.y = rotY;
@@ -254,7 +249,21 @@ export default function VehicleBattery3D({ soh = null, className = '', height = 
       ring.rotation.z = t * 0.05;
       renderer.render(scene, camera);
     };
-    tick();
+    const syncAnimation = () => {
+      if (visible && !document.hidden) {
+        if (!raf) raf = requestAnimationFrame(tick);
+      } else {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+    };
+    const io = typeof IntersectionObserver !== 'undefined' ? new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      syncAnimation();
+    }) : null;
+    io?.observe(container);
+    document.addEventListener('visibilitychange', syncAnimation);
+    syncAnimation();
 
     const ro = new ResizeObserver(() => {
       camera.aspect = W() / H(); camera.updateProjectionMatrix();
@@ -268,6 +277,7 @@ export default function VehicleBattery3D({ soh = null, className = '', height = 
 
     return () => {
       cancelAnimationFrame(raf);
+      document.removeEventListener('visibilitychange', syncAnimation);
       ro.disconnect(); io?.disconnect();
       dom.removeEventListener('mousedown', down);
       window.removeEventListener('mousemove', move);

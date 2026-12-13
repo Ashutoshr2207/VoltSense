@@ -73,7 +73,9 @@ def test_strict_mode_does_not_load_legacy(monkeypatch):
     monkeypatch.delenv('ML_MODEL_MANIFEST', raising=False)
     with pytest.raises(ModelUnavailable, match='legacy'): load_approved()
     client = TestClient(app.app)
-    assert client.get('/health').json() == {'status': 'error', 'models_loaded': False}
+    health = client.get('/health').json()
+    assert health == {'status': 'error', 'models_loaded': False,
+                      'detail': 'No model manifest configured; legacy artifacts are disabled'}
     response = client.post('/predict', json={'cycleTable': table()})
     assert response.status_code == 503
     assert response.json()['detail']['code'] == 'MODEL_UNAVAILABLE'

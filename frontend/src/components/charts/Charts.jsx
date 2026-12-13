@@ -1,42 +1,5 @@
 import React, { useState, useMemo, useRef } from 'react';
 
-export function Gauge({ value, size = 200, label }) {
-  const v = typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : null;
-  const strokeWidth = 12;
-  const r = size / 2 - strokeWidth - 2;
-  const c = 2 * Math.PI * r;
-  const color = v === null ? '#94a3b8' : v >= 80 ? '#10b981' : v >= 70 ? '#f59e0b' : '#ef4444';
-  
-  return (
-    <div className="relative inline-flex items-center justify-center" style={{ width: size, height: size }} role="img" aria-label={v === null ? 'Battery health unavailable' : `Battery health ${v} percent`}>
-      <svg width={size} height={size} className="-rotate-90">
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#e2e8f0" strokeWidth={strokeWidth} />
-        {v !== null && (
-          <circle 
-            cx={size / 2} 
-            cy={size / 2} 
-            r={r} 
-            fill="none" 
-            stroke={color} 
-            strokeWidth={strokeWidth} 
-            strokeLinecap="round"
-            strokeDasharray={c} 
-            strokeDashoffset={c * (1 - v / 100)} 
-            style={{ transition: 'stroke-dashoffset 0.8s ease' }} 
-          />
-        )}
-      </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-        <span className="text-[40px] leading-none font-bold font-mono text-on-surface tracking-tight">
-          {v === null ? '—' : v.toFixed(1).replace(/\.0$/, '')}
-          {v !== null && <span className="text-xl text-on-surface-variant font-sans ml-0.5">%</span>}
-        </span>
-        {label && <span className="mt-1 text-xs font-medium text-on-surface-variant uppercase tracking-wider">{label}</span>}
-      </div>
-    </div>
-  );
-}
-
 /** Responsive SVG line chart with explicit telemetry vs prediction distinctions */
 export function LineChart({ data, projection = [], xLabel, yLabel, unit = '', height = 270, yMin, yMax, referenceLine, ariaLabel }) {
   const [hover, setHover] = useState(null);

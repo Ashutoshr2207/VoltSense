@@ -85,7 +85,9 @@ def test_approved_serialized_response_preserves_schema_and_units(approved, caps,
     assert body['capacity'] == 1.88 and body['referenceCapacity'] == 2
     assert body['currentCycle'] == 7 and body['eolThreshold'] == 80
     assert set(body) == {'soh', 'rul', 'capacity', 'referenceCapacity', 'currentCycle', 'eolThreshold',
-                         'status', 'factors', 'recommendations', 'model', 'metrics', 'confidence'}
+                         'status', 'factors', 'recommendations', 'model', 'metrics', 'confidence',
+                         'experimental', 'warning'}
+    assert body['experimental'] is False and body['warning'] is None
 
 
 def test_observed_eol_does_not_bypass_approval(monkeypatch):

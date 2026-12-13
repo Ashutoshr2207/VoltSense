@@ -7,7 +7,11 @@ import { AppProvider, useApp } from '../src/context/AppContext';
 const mocks = vi.hoisted(() => ({ vehicles: vi.fn(), predictions: vi.fn() }));
 vi.mock('../src/api/authApi', () => ({ getCurrentUser: async () => ({ name: 'Test', email: 'test@example.invalid' }) }));
 vi.mock('../src/api/vehicleApi', () => ({ fetchVehicles: (...args) => mocks.vehicles(...args) }));
-vi.mock('../src/api/predictionApi', () => ({ fetchPredictionsForVehicle: (...args) => mocks.predictions(...args) }));
+vi.mock('../src/api/predictionApi', () => ({
+  fetchPredictionsForVehicle: (...args) => mocks.predictions(...args),
+  fetchInsightsForPrediction: async () => null,
+}));
+vi.mock('../src/api/datasetApi', () => ({ fetchDatasetsForVehicle: async () => ({ datasets: [] }) }));
 vi.mock('../src/api/notificationApi', () => ({ fetchNotifications: async () => ({ notifications: [], unreadCount: 0 }) }));
 
 function Probe() {

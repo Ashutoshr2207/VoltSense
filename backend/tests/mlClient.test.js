@@ -11,12 +11,15 @@ afterEach(() => { jest.restoreAllMocks(); jest.useRealTimers(); env.ML_SERVICE_U
 test('ML request preserves the internal wire shape, endpoint, method and valid response', async () => {
   env.ML_SERVICE_URL = 'http://127.0.0.1:8000/';
   const fetch = jest.spyOn(global, 'fetch').mockResolvedValue(reply(200, response()));
-  expect((await client.predict({ cycleTable: cycles })).available).toBe(true);
+  const input = cycles.map((row) => ({ ...row, meanTemperature: 24, batteryId: 'cell-a' }));
+  expect((await client.predict({ cycleTable: input })).available).toBe(true);
   const [url, options] = fetch.mock.calls[0];
   expect(url).toBe('http://127.0.0.1:8000/predict');
   expect(options.method).toBe('POST');
   expect(options.headers['Content-Type']).toBe('application/json');
-  expect(JSON.parse(options.body)).toEqual({ batteryId: null, cycleTable: cycles, eolThreshold: 80 });
+  expect(JSON.parse(options.body)).toEqual({
+    batteryId: null, cycleTable: cycles.map((row) => ({ ...row, batteryId: 'cell-a' })), eolThreshold: 80,
+  });
 });
 test.each([{ rul: -1 }, { soh: NaN }, { capacity: Infinity }, { referenceCapacity: 9 }, { currentCycle: 8 },
   { eolThreshold: 70 }, { model: null }, { rul: 1.5 }, { status: 'critical' }, { metrics: { mae: -1, rmse: 1, r2: 0 } }])('rejects malformed prediction %j', async (change) => {

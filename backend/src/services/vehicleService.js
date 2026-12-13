@@ -24,11 +24,10 @@ class VehicleService {
     const sortOrder = query.sortOrder === 'asc' ? 1 : -1;
 
     const vehicles = await Vehicle.find(filter).sort({ [sortField]: sortOrder });
-    const total = await Vehicle.countDocuments(filter);
 
     return {
       vehicles: formatDocuments(vehicles),
-      total,
+      total: vehicles.length,
     };
   }
 

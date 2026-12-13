@@ -23,7 +23,7 @@ async function apiRequest(endpoint, options = {}) {
     throw new Error('Cannot reach the VoltSense API. Check that the backend is running and the API URL and CORS origin are configured correctly.');
   }
 
-  if (response.status === 401) {
+  if (response.status === 401 && token === localStorage.getItem("voltsense_token")) {
     localStorage.removeItem("voltsense_token");
     if (typeof window !== "undefined") {
       window.dispatchEvent(new Event("voltsense:unauthorized"));

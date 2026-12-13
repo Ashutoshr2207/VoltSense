@@ -46,16 +46,10 @@ function detectDelimiter(line) {
 }
 
 /**
- * Decode text buffer supporting xlsx / latin1 / utf8 fallback and degree symbol cleanup
- */
-function decodeCsvBuffer(buffer) {
-  return fileParser.decode(buffer);
-}
-
-/**
  * Parses CSV lines handling potential quotes, commas, and semicolons.
  */
 function parseCsvLine(line, delimiter = ',') {
+  if (!line.includes('"') && !line.includes('\0')) return line.split(delimiter).map((cell) => cell.trim());
   const result = [];
   let current = '';
   let inQuotes = false;
@@ -98,12 +92,12 @@ function normalizeHeader(h) {
 /**
  * Resolves column index for a given semantic field using alias list.
  */
-function findColIndex(headers, aliases) {
-  const normalized = headers.map(normalizeHeader);
+const normalizedAliases = Object.fromEntries(Object.entries(COLUMN_ALIASES)
+  .map(([field, aliases]) => [field, aliases.map(normalizeHeader)]));
+
+function findColIndex(indexByName, aliases) {
   for (const alias of aliases) {
-    const target = normalizeHeader(alias);
-    const idx = normalized.indexOf(target);
-    if (idx !== -1) return idx;
+    if (indexByName.has(alias)) return indexByName.get(alias);
   }
   return -1;
 }
@@ -112,15 +106,16 @@ function findColIndex(headers, aliases) {
  * Synchronously checks headers of the CSV buffer.
  * Accepts both legacy/strict schema and normalized NASA/Kaggle schemas.
  */
-function validateHeaders(buffer, confirmedMapping) {
+function inspectHeader(buffer, confirmedMapping) {
   if (!buffer || !buffer.length) {
     throw ApiError.badRequest('Uploaded CSV file is empty', 'VALIDATION_ERROR', {
       file: 'File contains no data',
     });
   }
 
-  const content = decodeCsvBuffer(buffer);
-  const firstLine = fileParser.logicalLines(content).find((l) => l.trim().length > 0);
+  const lines = fileParser.logicalLines(fileParser.decode(buffer));
+  const headerLineIndex = lines.findIndex((line) => line.trim().length > 0);
+  const firstLine = lines[headerLineIndex];
 
   if (!firstLine) {
     throw ApiError.badRequest('Uploaded CSV file has no header row', 'VALIDATION_ERROR', {
@@ -135,7 +130,7 @@ function validateHeaders(buffer, confirmedMapping) {
     throw ApiError.badRequest('Empty or duplicate column names', 'VALIDATION_ERROR');
   }
   for (const field of ['cycle', 'capacity', 'time', 'batteryId']) {
-    const matches = names.filter((n) => COLUMN_ALIASES[field].map(normalizeHeader).includes(n));
+    const matches = names.filter((n) => normalizedAliases[field].includes(n));
     if (matches.length > 1) {
       const exactMatch = matches.find((n) => n === normalizeHeader(field));
       if (!exactMatch) {
@@ -148,11 +143,10 @@ function validateHeaders(buffer, confirmedMapping) {
       throw ApiError.badRequest('Unsupported units in column: ' + h, 'VALIDATION_ERROR');
     }
   }
-  const cycleIdx = findColIndex(rawHeaders, COLUMN_ALIASES.cycle);
-  const capIdx = findColIndex(rawHeaders, COLUMN_ALIASES.capacity);
-  const vIdx = findColIndex(rawHeaders, COLUMN_ALIASES.voltage);
-  const tIdx = findColIndex(rawHeaders, COLUMN_ALIASES.time);
-  const socIdx = findColIndex(rawHeaders, COLUMN_ALIASES.soc);
+  const indexByName = new Map(names.map((name, index) => [name, index]));
+  const colIndices = Object.fromEntries(Object.entries(normalizedAliases)
+    .map(([field, aliases]) => [field, findColIndex(indexByName, aliases)]));
+  const { cycle: cycleIdx, capacity: capIdx, voltage: vIdx, time: tIdx, soc: socIdx } = colIndices;
 
   // If file has cycle column, it must have either capacity or voltage
   if (cycleIdx !== -1) {
@@ -167,7 +161,7 @@ function validateHeaders(buffer, confirmedMapping) {
     // If no explicit cycle column, verify it is a valid EV driving/time-series telemetry CSV
     if (tIdx === -1 && vIdx === -1 && socIdx === -1 && !(confirmedMapping && Object.keys(confirmedMapping).length)) {
       // Profile each column so the UI can ask the user to confirm a mapping (suggestions only, never auto-applied).
-      const dataLines = fileParser.logicalLines(content).filter((l) => l.trim().length > 0).slice(1, 301).map((l) => parseCsvLine(l, delimiter));
+      const dataLines = lines.slice(headerLineIndex + 1).filter((l) => l.trim().length > 0).slice(0, 300).map((l) => parseCsvLine(l, delimiter));
       const profiles = rawHeaders.map((h, ci) => {
         const nums = dataLines.map((r) => Number(String(r[ci] ?? '').trim())).filter((x) => Number.isFinite(x));
         const numeric = nums.length >= Math.max(3, dataLines.length * 0.8);
@@ -192,6 +186,11 @@ function validateHeaders(buffer, confirmedMapping) {
     }
   }
 
+  return { rawHeaders, lines, headerLineIndex, delimiter, colIndices };
+}
+
+function validateHeaders(buffer, confirmedMapping) {
+  const { rawHeaders } = inspectHeader(buffer, confirmedMapping);
   return { rawHeaders };
 }
 
@@ -319,22 +318,10 @@ function parseBuffer(buffer, options = {}) {
   const stage = (name, status) => options.onStage?.(name, status, new Date());
   stage('validation', 'processing');
   fileParser.validateFormat(buffer, options.fileName);
-  validateHeaders(buffer, options && options.columnMapping);
+  const { rawHeaders: headers, lines, headerLineIndex, delimiter, colIndices } = inspectHeader(buffer, options.columnMapping);
 
   stage('validation', 'completed');
   stage('schemaMapping', 'processing');
-  const content = decodeCsvBuffer(buffer);
-  const lines = fileParser.logicalLines(content);
-  const headerLineIndex = lines.findIndex((l) => l.trim().length > 0);
-  const firstLine = lines[headerLineIndex];
-  const delimiter = detectDelimiter(firstLine);
-  const headers = parseCsvLine(firstLine, delimiter).map((h) => h.trim());
-
-  // Map semantic columns using aliases
-  const colIndices = {};
-  for (const [semanticName, aliases] of Object.entries(COLUMN_ALIASES)) {
-    colIndices[semanticName] = findColIndex(headers, aliases);
-  }
   // User-confirmed mapping (canonical field -> exact source header). Overrides alias guesses; unknown headers are rejected.
   if (options && options.columnMapping && typeof options.columnMapping === 'object') {
     for (const [canon, src] of Object.entries(options.columnMapping)) {

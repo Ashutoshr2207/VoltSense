@@ -1,53 +1,36 @@
-import React, { useState } from 'react';
+import React, { lazy, useState } from 'react';
 import { useApp } from './context/AppContext';
 import Sidebar from './components/layout/Sidebar';
 import Navbar from './components/layout/Navbar';
-import AddVehicleModal from './components/common/AddVehicleModal';
-
-import Dashboard from './pages/Dashboard';
-import BatteryHealth from './pages/BatteryHealth';
-import BatteryAnomalies from './pages/BatteryAnomalies';
-import DataIngestion from './pages/DataIngestion';
-import Vehicle from './pages/Vehicle';
-import Insights from './pages/Insights';
-import Charging from './pages/Charging';
-import Settings from './pages/Settings';
-import Help from './pages/Help';
-import SignIn from './pages/SignIn';
 import LandingPage from './pages/LandingPage';
 import FloatingChatbot from './components/common/FloatingChatbot';
+import DeferredContent from './components/common/DeferredContent';
+
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const BatteryHealth = lazy(() => import('./pages/BatteryHealth'));
+const BatteryAnomalies = lazy(() => import('./pages/BatteryAnomalies'));
+const DataIngestion = lazy(() => import('./pages/DataIngestion'));
+const Vehicle = lazy(() => import('./pages/Vehicle'));
+const Insights = lazy(() => import('./pages/Insights'));
+const Charging = lazy(() => import('./pages/Charging'));
+const Settings = lazy(() => import('./pages/Settings'));
+const Help = lazy(() => import('./pages/Help'));
+const SignIn = lazy(() => import('./pages/SignIn'));
+const AddVehicleModal = lazy(() => import('./components/common/AddVehicleModal'));
 
 export default function App() {
-  const { currentTab, setCurrentTab, isAuthenticated, authChecked } = useApp();
+  const { currentTab, setCurrentTab, isAuthenticated, authChecked, isAddVehicleModalOpen } = useApp();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [hasOpenedVehicleModal, setHasOpenedVehicleModal] = useState(false);
+  if (isAddVehicleModalOpen && !hasOpenedVehicleModal) setHasOpenedVehicleModal(true);
 
-  // Wait for the session bootstrap (token check) to finish before deciding
-  // what to render, so an already-logged-in EV user doesn't see a flash
   if (!authChecked) {
-    return <div className="min-h-screen bg-background" />;
+    return <main className="p-6" role="status">Checking your session&hellip;</main>;
   }
-
-  // If not authenticated, route between landing page, signin, and register
-  if (!isAuthenticated) {
-    if (currentTab === 'signin') {
-      return <SignIn initialMode="signin" />;
-    }
-    if (currentTab === 'register') {
-      return <SignIn initialMode="register" />;
-    }
-    return <LandingPage />;
+  if (currentTab === 'signin' || currentTab === 'register') {
+    return <DeferredContent label="sign-in form"><SignIn initialMode={currentTab} /></DeferredContent>;
   }
-
-  // If authenticated and explicitly viewing landing page
-  if (currentTab === 'landing') {
-    return <LandingPage />;
-  }
-  if (currentTab === 'signin') {
-    return <SignIn initialMode="signin" />;
-  }
-  if (currentTab === 'register') {
-    return <SignIn initialMode="register" />;
-  }
+  if (!isAuthenticated || currentTab === 'landing') return <LandingPage />;
 
   const renderActivePage = () => {
     switch (currentTab) {
@@ -87,7 +70,7 @@ export default function App() {
         <Navbar onOpenMobileMenu={() => setMobileMenuOpen(true)} />
 
         <main className="w-full pt-20 px-space-md md:px-margin-desktop py-space-xl pb-24 md:pb-space-xl max-w-[1600px] mx-auto flex-1">
-          {renderActivePage()}
+          <DeferredContent key={currentTab} label="page">{renderActivePage()}</DeferredContent>
         </main>
       </div>
 
@@ -106,7 +89,9 @@ export default function App() {
       </nav>
 
       {/* Global Modals & Floating Tools */}
-      <AddVehicleModal />
+      {(isAddVehicleModalOpen || hasOpenedVehicleModal) && (
+        <DeferredContent label="vehicle form"><AddVehicleModal /></DeferredContent>
+      )}
       <FloatingChatbot />
     </div>
   );

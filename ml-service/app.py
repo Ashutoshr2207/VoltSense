@@ -1,13 +1,11 @@
 """Strict internal inference; application database ownership stays in Node."""
 import math
 import json
-import os
-from pathlib import Path
 from threading import Lock
 import pandas as pd
 from fastapi import FastAPI, HTTPException
 from features import FEATURES, EOL_THRESHOLD, build_row, validate_history, finite_number, soh
-from model_loader import load_approved, default_manifest_path, ModelUnavailable
+from model_loader import load_approved, configured_manifest_path, ModelUnavailable
 from rul_policy import predict_rul
 
 app = FastAPI(title='VoltSense ML Service')
@@ -18,14 +16,7 @@ _cache_lock = Lock()
 
 
 def artifact_key():
-    configured = os.environ.get('ML_MODEL_MANIFEST')
-    if not configured:
-        default_path = default_manifest_path()
-        if default_path:
-            configured = str(default_path)
-        else:
-            raise ModelUnavailable('No model manifest configured and default candidate not found; legacy artifacts are disabled')
-    path = Path(configured).resolve(strict=True)
+    path = configured_manifest_path()
     stat = path.stat()
     manifest = json.loads(path.read_text(encoding='utf-8'))
     bundle = (path.parent / manifest['bundle_file']).resolve(strict=True)
@@ -62,7 +53,7 @@ def health():
             'status': 'ok',
             'models_loaded': True,
             'model': manifest.get('model', {}),
-            'experimental': manifest.get('is_experimental', False),
+            'experimental': False,
         }
     except Exception as exc:
         return {'status': 'error', 'models_loaded': False, 'detail': str(exc)}
@@ -108,11 +99,6 @@ def predict(payload: dict):
     except Exception as exc:
         raise HTTPException(503, detail={'code': 'INVALID_MODEL_OUTPUT', 'message': str(exc)}) from exc
     displayed_soh = round(predicted_soh, 1)
-    is_experimental = bool(manifest.get('is_experimental', False))
-    warning = (
-        'Experimental candidate: unapproved model; not validated for real-world battery decisions.'
-        if is_experimental else None
-    )
     return {
         'soh': displayed_soh, 'rul': rul, 'capacity': capacity,
         'referenceCapacity': caps[0], 'currentCycle': len(caps), 'eolThreshold': EOL_THRESHOLD,
@@ -121,7 +107,7 @@ def predict(payload: dict):
                      'impact': 'Observed', 'explanation': 'Features use capacities strictly before the latest completed cycle; the reference is the first discharge. RUL is zero once the supplied observed history has reached 80% SOH, including after recovery.'}],
         'recommendations': [], 'model': manifest['model'], 'metrics': test_metrics(manifest),
         'confidence': {'calibrated': False, 'method': None, 'value': None, 'uncertaintyInterval': 'Unavailable'},
-        'experimental': is_experimental,
-        'warning': warning,
+        'experimental': False,
+        'warning': None,
     }
 

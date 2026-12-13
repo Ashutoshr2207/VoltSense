@@ -13,30 +13,19 @@ class ModelUnavailable(RuntimeError):
     pass
 
 
-def default_manifest_path():
-    base_dir = Path(__file__).resolve().parent
-    canonical = base_dir / 'models' / 'canonical' / 'manifest.json'
-    if canonical.exists():
-        return canonical
-    candidate = base_dir / 'runs' / 'nasa-20261016-evaluated-v3' / 'manifest.json'
-    if candidate.exists():
-        return candidate
-    return None
+def configured_manifest_path():
+    configured = os.environ.get('ML_MODEL_MANIFEST')
+    if not configured:
+        raise ModelUnavailable('No model manifest configured; legacy artifacts are disabled')
+    return Path(configured).resolve(strict=True)
 
 
 def load_approved():
-    configured = os.environ.get('ML_MODEL_MANIFEST')
-    if not configured:
-        default_path = default_manifest_path()
-        if default_path:
-            configured = str(default_path)
-        else:
-            raise ModelUnavailable('No model manifest configured and default candidate not found; legacy artifacts are disabled')
     try:
-        manifest_path = Path(configured).resolve(strict=True)
+        manifest_path = configured_manifest_path()
         manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
-        is_approved = manifest.get('approved') is True
-        manifest['is_experimental'] = not is_approved
+        if manifest.get('approved') is not True:
+            raise ModelUnavailable('Model manifest is not approved')
         if manifest.get('feature_contract') != FEATURE_CONTRACT:
             raise ValueError('Incompatible feature/target contract')
         if manifest.get('targets') != {'capacity': 'Ah', 'rul': 'discharge_cycles_to_first_80_percent_crossing'}:

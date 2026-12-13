@@ -6,14 +6,8 @@ export const impactTone = (i) => IMPACT_TONE[i] || 'neutral';
 export function sohHistory(v) {
   return (v?.degradation?.historical || []).filter((p) => has(p.soh)).map((p) => ({ x: p.cycle, y: p.soh }));
 }
-export function capacityHistory(v) {
-  return (v?.cycleTable || []).filter((c) => has(c.capacity)).map((c) => ({ x: c.cycle, y: c.capacity }));
-}
-export function tempHistory(v) {
+function tempHistory(v) {
   return (v?.cycleTable || []).filter((c) => has(c.meanTemperature)).map((c) => ({ x: c.cycle, y: c.meanTemperature }));
-}
-export function voltageHistory(v) {
-  return (v?.cycleTable || []).filter((c) => has(c.meanVoltage)).map((c) => ({ x: c.cycle, y: c.meanVoltage }));
 }
 export function avgTemp(v) {
   const m = v?.telemetryStats?.temperature?.mean;

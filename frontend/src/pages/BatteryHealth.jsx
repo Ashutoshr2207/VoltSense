@@ -173,7 +173,7 @@ export default function BatteryHealth() {
       return [{
         cycle: typeof v.cycles === 'number' ? v.cycles : 1,
         soh: Number(v.soh.toFixed(2)),
-        capacity: v.currentCapacityAh ? Number(v.currentCapacityAh.toFixed(2)) : 205,
+        capacity: v.currentCapacityAh ? Number(v.currentCapacityAh.toFixed(2)) : null,
         date: v.lastReportDate || 'Current Assessment',
       }];
     }
@@ -264,19 +264,13 @@ export default function BatteryHealth() {
         {error && <ErrorState onRetry={retry} />}
 
         <Card>
-          <div className="py-10 text-center flex flex-col items-center max-w-lg mx-auto">
-            <div className="w-16 h-16 rounded-2xl bg-primary/10 text-primary flex items-center justify-center mb-4">
-              <span className="material-symbols-outlined text-[36px]">battery_charging_full</span>
-            </div>
-            <h3 className="text-xl font-bold text-on-surface mb-2">No Battery Analysis Available Yet</h3>
-            <p className="text-sm text-on-surface-variant leading-relaxed mb-6">
-              To calculate measured State of Health (SOH), Remaining Useful Life (RUL) projections, and electrochemical curves, upload your vehicle telemetry CSV on the new dedicated Data Ingestion page.
-            </p>
-            <Btn onClick={() => setCurrentTab('ingestion')} className="flex items-center gap-2">
-              <span className="material-symbols-outlined text-[18px]">upload_file</span>
-              <span>Go to Dataset Ingestion</span>
-            </Btn>
-          </div>
+          <EmptyState
+            icon="battery_charging_full"
+            title="No Battery Analysis Available Yet"
+            text="Upload a cycle log to see battery health and available remaining-life estimates."
+            actionLabel="Go to Dataset Ingestion"
+            onAction={() => setCurrentTab('ingestion')}
+          />
         </Card>
       </div>
     );
@@ -301,30 +295,22 @@ export default function BatteryHealth() {
 
         {/* View Switcher: Simple Overview vs Detailed Graphs */}
         <div className="flex items-center gap-1.5 p-1.5 bg-surface-container-low rounded-xl border border-surface-container-highest/80 self-start md:self-auto shadow-2xs">
-          <button
-            type="button"
-            onClick={() => setActiveView('overview')}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-              activeView === 'overview'
-                ? 'bg-primary text-on-primary shadow-xs font-bold'
-                : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
-            }`}
-          >
-            <span className="material-symbols-outlined text-[18px]">speed</span>
-            <span>Simple Overview</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveView('detailed')}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-              activeView === 'detailed'
-                ? 'bg-primary text-on-primary shadow-xs font-bold'
-                : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
-            }`}
-          >
-            <span className="material-symbols-outlined text-[18px]">analytics</span>
-            <span>Detailed Graphs</span>
-          </button>
+          {[
+            ['overview', 'speed', 'Simple Overview'],
+            ['detailed', 'analytics', 'Detailed Graphs'],
+          ].map(([view, icon, label]) => (
+            <button
+              key={view} type="button" aria-pressed={activeView === view} onClick={() => setActiveView(view)}
+              className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                activeView === view
+                  ? 'bg-primary text-on-primary shadow-xs font-bold'
+                  : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
+              }`}
+            >
+              <span aria-hidden="true" className="material-symbols-outlined text-[18px]">{icon}</span>
+              {label}
+            </button>
+          ))}
         </div>
       </div>
 

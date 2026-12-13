@@ -20,11 +20,10 @@ class DatasetService {
     }
 
     const datasets = await Dataset.find({ vehicleId }).sort({ uploadedAt: -1 });
-    const total = await Dataset.countDocuments({ vehicleId });
 
     return {
       datasets: formatDocuments(datasets),
-      total,
+      total: datasets.length,
     };
   }
 
@@ -147,7 +146,7 @@ class DatasetService {
     }
 
     // Update Vehicle totals: unresolved anomalies
-    const allDatasets = await Dataset.find({ vehicleId });
+    const allDatasets = await Dataset.find({ vehicleId }).select('anomalies.unresolvedCount anomalies.anomalies.title').lean();
     let unresolvedCount = 0;
     let latestFinding = null;
 
@@ -217,7 +216,7 @@ class DatasetService {
   }
 
   async getProcessingStatus(userId, datasetId) {
-    const dataset = await Dataset.findById(datasetId);
+    const dataset = await Dataset.findById(datasetId).select('userId status');
     if (!dataset) {
       throw ApiError.notFound(`Dataset not found with ID '${datasetId}'`, 'RESOURCE_NOT_FOUND');
     }

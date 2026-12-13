@@ -29,7 +29,8 @@ def predict_rul(pipeline, frame, histories):
     pending = [i for i, caps in enumerate(histories) if observed_eol(caps) is None]
     result = np.zeros(len(frame), dtype=np.int64)
     if pending:
-        raw = np.asarray(pipeline.predict(frame.iloc[pending]), dtype=float).reshape(-1)
+        pending_frame = frame if len(pending) == len(frame) else frame.iloc[pending]
+        raw = np.asarray(pipeline.predict(pending_frame), dtype=float).reshape(-1)
         if len(raw) != len(pending) or not np.isfinite(raw).all() or (raw < 0).any() or (raw > 2 ** 53 - 1).any():
             raise ValueError('RUL outputs must be finite nonnegative safely representable cycles')
         result[pending] = np.rint(raw).astype(np.int64)

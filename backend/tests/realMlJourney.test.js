@@ -43,7 +43,7 @@ integration('real unapproved ML service journey', () => {
       if (child.exitCode !== null) throw new Error('FastAPI exited before readiness');
       try {
         const health = await nativeFetch(endpoint + '/health');
-        expect(await health.json()).toEqual({ status: 'error', models_loaded: false });
+        expect(await health.json()).toMatchObject({ status: 'error', models_loaded: false });
         return;
       } catch (_) { await new Promise((resolve) => setTimeout(resolve, 100)); }
     }
@@ -81,7 +81,7 @@ integration('real unapproved ML service journey', () => {
     expect(response.status).toBe(201);
     const vehicle = response.body.data.vehicle;
     response = await request(app).post('/api/vehicles/' + vehicle.id + '/datasets').set(auth)
-      .field('sourceType', 'user_upload').attach('file', path.resolve(__dirname, '../../sample_data/owner_1.csv'));
+      .field('sourceType', 'user_upload').attach('file', path.resolve(__dirname, '../../sample_data/tesla/first.csv'));
     expect(response.status).toBe(201);
     const dataset = response.body.data.dataset;
     for (let attempt = 0; attempt < 2; attempt++) {

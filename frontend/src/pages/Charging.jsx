@@ -1,9 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { lazy, useEffect, useState } from 'react';
 import { fetchDatasetsForVehicle } from '../api/datasetApi';
 import useVehicleDetail from '../hooks/useVehicleDetail';
 import { Card, Skeleton, PageHeader, EmptyState, Metric, Badge, Btn } from '../components/common/ui';
 import { fmt, has } from '../utils/battery';
-import ChargingMap from './ChargingMap';
+import DeferredContent from '../components/common/DeferredContent';
+
+const ChargingMap = lazy(() => import('./ChargingMap'));
 
 const Tab = ({ id, cur, set, children }) => (
   <button
@@ -66,7 +68,7 @@ export default function Charging() {
       </div>
 
       {tab === 'stations' ? (
-        <ChargingMap />
+        <DeferredContent label="charging map"><ChargingMap /></DeferredContent>
       ) : (
         <>
           {/* Upload Selector Bar */}
