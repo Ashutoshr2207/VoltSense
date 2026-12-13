@@ -104,6 +104,17 @@ def test_optional_malformed_metrics_do_not_break_prediction(approved, evaluation
     assert response.json()['metrics'] == {'mae': None, 'rmse': None, 'r2': None}
 
 
+def test_approved_experimental_release_discloses_its_status(approved):
+    path, manifest = approved
+    path.write_text(json.dumps({**manifest, 'is_experimental': True}))
+    client = TestClient(app.app)
+    assert client.get('/health').json()['experimental'] is True
+    response = client.post('/predict', json={'cycleTable': table()})
+    assert response.status_code == 200
+    assert response.json()['experimental'] is True
+    assert 'not been validated' in response.json()['warning']
+
+
 @pytest.mark.parametrize('change', ['unapproved', 'hash', 'features', 'target', 'version', 'policy', 'missing_policy'])
 def test_incompatible_bundle_is_rejected(approved, change):
     path, manifest = approved

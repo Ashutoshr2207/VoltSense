@@ -53,7 +53,7 @@ def health():
             'status': 'ok',
             'models_loaded': True,
             'model': manifest.get('model', {}),
-            'experimental': False,
+            'experimental': manifest.get('is_experimental') is True,
         }
     except Exception as exc:
         return {'status': 'error', 'models_loaded': False, 'detail': str(exc)}
@@ -101,6 +101,7 @@ def predict(payload: dict):
     except Exception as exc:
         raise HTTPException(503, detail={'code': 'INVALID_MODEL_OUTPUT', 'message': str(exc)}) from exc
     displayed_soh = round(predicted_soh, 1)
+    experimental = manifest.get('is_experimental') is True
     return {
         'soh': displayed_soh, 'rul': rul, 'capacity': capacity,
         'referenceCapacity': caps[0], 'currentCycle': len(caps), 'eolThreshold': EOL_THRESHOLD,
@@ -109,7 +110,7 @@ def predict(payload: dict):
                      'impact': 'Observed', 'explanation': 'Features use capacities strictly before the latest completed cycle; the reference is the first discharge. RUL is zero once the supplied observed history has reached 80% SOH, including after recovery.'}],
         'recommendations': [], 'model': manifest['model'], 'metrics': test_metrics(manifest),
         'confidence': {'calibrated': False, 'method': None, 'value': None, 'uncertaintyInterval': 'Unavailable'},
-        'experimental': False,
-        'warning': None,
+        'experimental': experimental,
+        'warning': 'Experimental model. Performance for real-world battery decisions has not been validated.' if experimental else None,
     }
 

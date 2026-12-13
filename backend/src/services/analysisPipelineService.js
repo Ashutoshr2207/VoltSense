@@ -216,7 +216,7 @@ async function execute(pipelineRunId, options) {
         modelSoh: result?.soh ?? null,
         measuredSoh: longitudinalEmpiricalSoh,
         mlStatus: result ? 'connected' : 'telemetry_only',
-        mlReason: isExperimental ? 'Experimental candidate: unapproved model; not validated for real-world battery decisions.' : reason,
+        mlReason: isExperimental ? 'Experimental model. Performance for real-world battery decisions has not been validated.' : reason,
         isExperimental,
         factors: result?.factors || [], mlRecommendations: result?.recommendations || [],
         referenceCapacityAh: baselineCapacity ? Number(baselineCapacity.toFixed(4)) : null,
